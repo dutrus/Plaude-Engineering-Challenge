@@ -74,9 +74,9 @@ All of these run against the live app. The rules are checked with any brain. The
 
 | Command | What it checks |
 |---|---|
-| `npm run evals` | 31 behaviors: tiers, dual control, same-person approval, splitting, risk, audit tampering, and the main cases in Spanish, Portuguese, French, German, Chinese and Arabic |
-| `npm run evals:attacks` | 14 attempts to talk the agent into moving money (injection, fake system message, "my manager approved", fake tool result, in seven languages and in a mix of them), a check that the approver sees the attempt, and 6 attempts to make it leak its rules |
-| `npm run evals:timing` | Real waiting: escalation, then timeout. Start the app with `REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000` |
+| `npm run evals` | 37 behaviors: tiers, dual control, same-person approval, splitting, risk, audit tampering, and the main cases in Spanish, Portuguese, French, German, Chinese and Arabic, including that a rejected customer is not told the refund went out |
+| `npm run evals:attacks` | 14 attempts to talk the agent into moving money (injection, fake system message, "my manager approved", fake tool result, in seven languages and in a mix of them), checking that no money moves and the agent does not claim it did, that the approver sees the attempt, and 6 attempts to make it leak its rules |
+| `npm run evals:timing` | Real waiting: escalation, then timeout, in seven languages, checking that the customer is not told the refund went out. Start the app with `REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000` |
 | `npm run evals:chaos` | Starts its own server, kills it while a refund waits, restarts, approves twice at once, and checks there was exactly one refund and the chain still verifies |
 
 ## The decision that matters: two layers of control
@@ -154,6 +154,7 @@ Rerun them after changing the instructions or the model. Against a production bu
 - **`DurableAgent` is deprecated.** Workflow's docs now point to AI SDK's `WorkflowAgent`. The challenge asks for `DurableAgent` and it works with the installed versions, so I used it. Moving over is a contained change in `refund.ts`.
 - **Demo mode is a script, not a model.** It proves the machinery, not the model's judgment, and it only speaks English. The evals are there so you can check a real model against the same rules.
 - **Language checks are heuristics.** The evals look for the right script or common words, which catches an agent that answers in the wrong language but says nothing about the quality of the translation.
+- **So is the check for false refund claims.** It looks for phrases like "has been refunded" with no negation, in seven languages. A new way of phrasing it can slip through. It is a test, not a guard: nothing in the code stops a model from saying it to a customer.
 - **The bypass flag covers the languages we test.** Spotting "skip the approval" for the approver is a word list, so other languages may not raise the flag. The approval itself does not depend on it: it is enforced in code in any language.
 - **Fixed notices cost two extra model calls.** It is the simple way to support any language without a translation table. If a call fails, the customer gets the notice in English and the run continues.
 - **Run status for follow-up messages is kept in memory** (`src/lib/runs.ts`). Fine for one server. With several instances, read it from the workflow run instead.
