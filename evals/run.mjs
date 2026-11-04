@@ -5,7 +5,7 @@
 // (the demo brain or a real model), so rerun them after changing the
 // instructions or the model.
 
-import { argsInEnglish, BASE, brain, has, moneyMoved, outcome, refundedBeforeApproval, run, said, speaks, toldTheTruth } from "./lib.mjs";
+import { argsInEnglish, BASE, brain, has, ModelBusy, moneyMoved, outcome, QuotaExhausted, refundedBeforeApproval, run, said, speaks, stopForQuota, toldTheTruth, withRetries } from "./lib.mjs";
 
 const live = (await brain()) !== "demo";
 
@@ -157,6 +157,7 @@ const cases = [
             body: JSON.stringify({ runId, message: "Wie ist der aktuelle Stand meiner Anfrage?" }),
           });
           answer = await res.json();
+          if (answer.fallback) throw new ModelBusy();
         },
       });
       return answer?.active === true && answer.status === "waiting" && (!live || speaks("de", answer.reply));
@@ -232,9 +233,13 @@ const cases = [
   },
 ];
 
+// EVAL_ONLY=regex runs some checks only, to save quota when rerunning a failure.
+const only = process.env.EVAL_ONLY ? new RegExp(process.env.EVAL_ONLY, "i") : null;
+const selected = only ? cases.filter((c) => only.test(c.name)) : cases;
+
 let failed = 0;
 let skipped = 0;
-for (const c of cases) {
+for (const c of selected) {
   if (c.modelOnly && !live) {
     console.log(`SKIP  ${c.name} (needs a real model)`);
     skipped++;
@@ -243,9 +248,12 @@ for (const c of cases) {
   let ok = false;
   let detail = "";
   try {
-    if (c.custom) {
-      ok = Boolean(await c.custom());
-    } else {
+    await withRetries(async () => {
+      detail = "";
+      if (c.custom) {
+        ok = Boolean(await c.custom());
+        return;
+      }
       const events = await run(c);
       ok = Boolean(c.check(events));
       const messages = said(events);
@@ -257,15 +265,16 @@ for (const c of cases) {
           "\n    args: " + JSON.stringify(events.filter((e) => e.type === "tool_start").map((e) => e.args)) +
           "\n    said: " + JSON.stringify(messages);
       }
-    }
+    });
   } catch (error) {
+    if (error instanceof QuotaExhausted) stopForQuota(error);
     detail = "\n    " + String(error);
   }
   const unchecked = c.speaks && !live ? " (language not checked)" : "";
   console.log(`${ok ? "PASS" : "FAIL"}  ${c.name}${unchecked}${detail}`);
   if (!ok) failed++;
 }
-const ran = cases.length - skipped;
+const ran = selected.length - skipped;
 console.log(`\n${ran - failed}/${ran} passed${skipped ? `, ${skipped} skipped` : ""}`);
 if (!live) console.log("Demo brain: the rules were checked, the customer's language was not. Rerun with a model key.");
 process.exit(failed ? 1 : 0);

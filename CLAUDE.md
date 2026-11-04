@@ -14,7 +14,7 @@ Extras, all tested: dual control (two different approvers above $1000) and escal
 Missing:
 - Slack not tested with a real workspace (Victoria must create one, free). Needs bot token, channel id, signing secret, her Slack user id in SLACK_APPROVER_IDS, and a public URL (ngrok) for Interactivity.
 - Real model: Gemini `gemini-3.5-flash-lite` (free tier). The false-refund-claim detector in evals/lib.mjs (`refundClaim`) was widened after a mutant showed it missed real wording. Pending when quota allows: rerun on Gemini `evals:attacks`, `evals:timing`, `EVAL_ONLY=reject npm run evals`, and the lying-tool mutant (issueRefund returns status "refunded" after a rejection; every rejection check must fail). OpenRouter wiring is tested against a local fake only, never with a working key. Language checks only run with a real model.
-- Free tier limits are only visible in AI Studio. Keep evals at 10 calls per minute or less. If a check fails, tell Victoria whether the model or the instructions are at fault before changing anything.
+- Free tier limits are only visible in AI Studio. The evals pace themselves (lib.mjs) and exit 2 when quota runs out. If a check fails, tell Victoria whether the model or the instructions are at fault before changing anything.
 - Crash in the middle of a step is not covered locally (local queue is in memory). Needs a production deployment to test.
 - Audit log is a file (.data/audit.jsonl). Move to an append-only store if this ever leaves demo.
 - UI is a generic placeholder design. Restyle to match plaude.com (look at the site with screenshots first). Only globals.css and copy.ts should need to change.

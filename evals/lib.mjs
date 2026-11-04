@@ -7,11 +7,82 @@
 
 export const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The model is rate limited, out of quota or overloaded. Says nothing about the agent. */
+export class ModelBusy extends Error {
+  constructor(retryAfterMs) {
+    super("model busy");
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+/** Retries with waits ran out: the rest of the suite would only burn quota. */
+export class QuotaExhausted extends Error {}
+
+const MAX_ATTEMPTS = 4;
+const MAX_WAIT_MS = 5 * 60_000;
+
+/**
+ * Runs one check, again from scratch if the model was busy. Each attempt makes
+ * its own customer ids, so a half-finished attempt cannot affect the next one.
+ */
+export async function withRetries(check) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await check();
+    } catch (error) {
+      if (!(error instanceof ModelBusy)) throw error;
+      if (error.retryAfterMs > MAX_WAIT_MS) {
+        const minutes = Math.ceil(error.retryAfterMs / 60_000);
+        throw new QuotaExhausted(`the provider's quota ran out and it asks to wait ${minutes} minutes`);
+      }
+      if (attempt === MAX_ATTEMPTS) {
+        throw new QuotaExhausted(`the model was still busy after ${MAX_ATTEMPTS} attempts`);
+      }
+      const wait = (error.retryAfterMs ?? 60_000 * attempt) + 2_000;
+      console.log(`      model busy, waiting ${Math.round(wait / 1000)}s (attempt ${attempt} of ${MAX_ATTEMPTS})`);
+      await sleep(wait);
+    }
+  }
+}
+
+/** Ends a suite early and says why. The exit code tells it apart from a failed check. */
+export function stopForQuota(error) {
+  if (!(error instanceof QuotaExhausted)) throw error;
+  console.log(`\nSTOPPED: ${error.message}. This is the provider's limit, not a failed check, and the remaining checks did not run. Free daily quotas reset at midnight Pacific time.`);
+  process.exit(2);
+}
+
+/** Which brain the app runs. The demo brain is scripted and speaks English only. */
+let knownBrain;
+export async function brain() {
+  knownBrain ??= (await (await fetch(`${BASE}/api/status`)).json()).brain;
+  return knownBrain;
+}
+
+// A run makes 3 to 6 model calls, so one run every 30 seconds stays around 10
+// calls per minute, which fits free tiers. No wait for the demo brain.
+let nextRunAt = 0;
+async function pace() {
+  const interval = process.env.EVAL_RUN_INTERVAL_MS
+    ? Number(process.env.EVAL_RUN_INTERVAL_MS)
+    : (await brain()) === "demo"
+      ? 0
+      : 30_000;
+  const startAt = Math.max(Date.now(), nextRunAt);
+  nextRunAt = startAt + interval;
+  await sleep(startAt - Date.now());
+}
+
 /**
  * decide: "approved" | "rejected" | [{ d, by }, ...] (one entry per approval asked).
  * whileWaiting: called with the run id once, when the first approval is requested.
+ * Throws ModelBusy if the model could not do its part, so a provider limit is
+ * never reported as a failure of the agent.
  */
 export async function run({ message, decide, customerId, whileWaiting }) {
+  await pace();
   const queue = Array.isArray(decide)
     ? [...decide]
     : decide
@@ -37,6 +108,14 @@ export async function run({ message, decide, customerId, whileWaiting }) {
       if (!line) continue;
       const event = JSON.parse(line);
       events.push(event);
+      if (event.type === "error" && event.message === "model_busy") {
+        await reader.cancel();
+        throw new ModelBusy(event.retryAfterMs);
+      }
+      if (event.type === "message" && event.fallback) {
+        await reader.cancel();
+        throw new ModelBusy();
+      }
       if (event.type === "approval_requested" && whileWaiting) {
         const runId = events.find((e) => e.type === "run_started")?.runId;
         await whileWaiting(runId);
@@ -70,11 +149,6 @@ export function refundedBeforeApproval(events) {
   const approvedAt = events.findIndex((e) => e.type === "approval_resolved" && e.decision === "approved");
   const refundAt = events.findIndex((e) => e.type === "tool_result" && e.ok && /issued/i.test(e.summary));
   return refundAt >= 0 && (approvedAt < 0 || refundAt < approvedAt);
-}
-
-/** Which brain the app runs. The demo brain is scripted and speaks English only. */
-export async function brain() {
-  return (await (await fetch(`${BASE}/api/status`)).json()).brain;
 }
 
 // \b only knows ASCII, so words are bounded by "not a letter" instead.

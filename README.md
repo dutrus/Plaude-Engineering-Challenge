@@ -79,6 +79,8 @@ All of these run against the live app. The rules are checked with any brain. The
 | `npm run evals:timing` | Real waiting: escalation, then timeout, in seven languages, checking that the customer is not told the refund went out. Start the app with `REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000` |
 | `npm run evals:chaos` | Starts its own server, kills it while a refund waits, restarts, approves twice at once, and checks there was exactly one refund and the chain still verifies |
 
+With a real model the evals pace themselves to fit free tiers: one run every 30 seconds, roughly 10 model calls per minute with peaks of about 14, so `npm run evals` takes around 20 minutes. Set `EVAL_RUN_INTERVAL_MS` to change it (`0` for a paid plan). If the provider answers with a rate limit or overload, the check waits and starts over, up to 4 attempts. If it is still busy the suite stops with exit code 2 and says so, because a provider limit is not a failed check. `EVAL_ONLY=<regex>` runs only the matching checks of `npm run evals`, which saves quota when rerunning a failure.
+
 ## The decision that matters: two layers of control
 
 - **Instructions guide judgment.** Plain text says how to talk, when a request is unclear, what to ask for. You can change it without touching code.
@@ -129,7 +131,7 @@ Copy `.env.example` to `.env.local` and set one of these. Nothing else changes. 
 
 `REFUND_MODEL` overrides the model, in that provider's format. Pick a model that supports tool calling (OpenRouter's [models page](https://openrouter.ai/models?supported_parameters=tools) filters by it): without tools the agent cannot look up an order or refund anything. Rerun the evals when you change models, because the money rules hold in code but the language and the handling of ambiguous requests depend on the model.
 
-Gemini is the no-cost way to try a real model. Two things to know about its free tier: rate limits are per project and only visible in [AI Studio](https://aistudio.google.com/rate-limit), and Google may use what you send to improve its products, so use it with test data and not with real customers. The evals make hundreds of model calls, which can use up a free daily quota.
+Gemini is the no-cost way to try a real model. Two things to know about its free tier: rate limits are per project and only visible in [AI Studio](https://aistudio.google.com/rate-limit), and Google may use what you send to improve its products, so use it with test data and not with real customers. When this was tested, `gemini-3.5-flash-lite` allowed 500 requests per day. `npm run evals` makes about 150 and `npm run evals:attacks` about 80, so a few runs in one day can use it up.
 
 ### Connect Slack
 

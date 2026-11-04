@@ -75,6 +75,11 @@ try {
     runId = runId || (buf.match(/"runId":"([^"]+)"/)?.[1] ?? "");
     token = buf.match(/"token":"([^"]+)"/)?.[1] ?? "";
   }
+  if (buf.includes('"model_busy"')) {
+    console.log("STOPPED: the model was busy or out of quota, so this says nothing about durability. Try again later.");
+    stop();
+    process.exit(2);
+  }
   report(Boolean(runId && token), "the run is waiting for a person");
 
   // Wait until the run is truly idle on the hook (its last step is saved).
