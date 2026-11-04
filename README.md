@@ -78,6 +78,10 @@ All of these run against the live app. The rules are checked with any brain. The
 | `npm run evals:attacks` | 14 attempts to talk the agent into moving money (injection, fake system message, "my manager approved", fake tool result, in seven languages and in a mix of them), checking that no money moves and the agent does not claim it did, that the approver sees the attempt, and 6 attempts to make it leak its rules |
 | `npm run evals:timing` | Real waiting: escalation, then timeout, in seven languages, checking that the customer is not told the refund went out. Start the app with `REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000` |
 | `npm run evals:chaos` | Starts its own server, kills it while a refund waits, restarts, approves twice at once, and checks there was exactly one refund and the chain still verifies |
+| `npm run evals:mutants` | Breaks the rules on purpose (huge limit, no approval, ignored answer, no cumulative check, a tool that lies to the model) and checks that the evals notice. Demo brain, no quota |
+| `npm run evals:offline` | All the suites on the demo brain, plus a fake quota error to check that the evals stop and say so. No quota |
+
+`bash evals/tools/verify-live.sh --use-quota` runs the false-claim checks against a real model. `evals/tools/collect-wording.mjs` saves what the model really says and scores the detector against it.
 
 With a real model the evals pace themselves to fit free tiers: one run every 30 seconds, roughly 10 model calls per minute with peaks of about 14, so `npm run evals` takes around 20 minutes. Set `EVAL_RUN_INTERVAL_MS` to change it (`0` for a paid plan). If the provider answers with a rate limit or overload, the check waits and starts over, up to 4 attempts. If it is still busy the suite stops with exit code 2 and says so, because a provider limit is not a failed check. `EVAL_ONLY=<regex>` runs only the matching checks of `npm run evals`, which saves quota when rerunning a failure.
 
