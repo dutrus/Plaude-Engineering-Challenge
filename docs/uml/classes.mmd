@@ -1,0 +1,53 @@
+classDiagram
+  direction LR
+  class Policy {
+    +autoApproveUpTo: 50
+    +dualControlAbove: 1000
+    +evaluateRefund(amount) PolicyDecision
+  }
+  class PolicyDecision {
+    +requiresApproval: boolean
+    +approvalsNeeded: 0, 1 or 2
+    +reason
+  }
+  class RiskResult {
+    +score: 0 to 100
+    +level: low, medium, high
+    +factors: RiskFactor[]
+  }
+  class AuditEntry {
+    +seq
+    +ts
+    +runId
+    +type
+    +data
+    +prevHash
+    +hash
+  }
+  class Order {
+    +id
+    +paid
+    +delivered
+  }
+  class AgentEvent {
+    <<union type>>
+    run_started
+    tool_start
+    tool_result
+    policy
+    risk
+    approval_requested
+    approval_resolved
+    done
+  }
+  class ApprovalHook {
+    +token
+    +decision: approved or rejected
+    +by
+  }
+  Policy ..> PolicyDecision : returns
+  PolicyDecision ..> ApprovalHook : creates one per approval
+  RiskResult ..> AgentEvent : emitted as
+  AuditEntry --> AuditEntry : prevHash points to the previous one
+  Order ..> AuditEntry : refund_issued cites the order
+  ApprovalHook ..> AuditEntry : approval_decision

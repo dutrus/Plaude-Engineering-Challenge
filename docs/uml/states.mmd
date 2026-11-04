@@ -1,0 +1,15 @@
+stateDiagram-v2
+  [*] --> Pending
+  Pending --> Escalated: 10 min with no answer
+  Pending --> Approved: someone approves
+  Pending --> Rejected: someone rejects
+  Pending --> Ignored: the same person approves again
+  Ignored --> Pending: asked again, for a different person
+  Escalated --> Approved: someone approves
+  Escalated --> Rejected: someone rejects
+  Escalated --> Expired: 30 min in total
+  Approved --> Pending: a different person is still needed
+  Approved --> Complete: all approvals are in
+  Complete --> [*]: the refund is issued
+  Rejected --> [*]: not sent
+  Expired --> [*]: never sent on silence

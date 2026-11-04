@@ -1,0 +1,35 @@
+classDiagram
+  direction LR
+  class e1["e1 : AuditEntry"] {
+    seq = 1
+    type = run_started
+    prevHash = 000...0
+    hash = a13f...
+  }
+  class e2["e2 : AuditEntry"] {
+    seq = 2
+    type = approval_decision
+    by = ana
+    prevHash = a13f...
+    hash = 7be2...
+  }
+  class e3["e3 : AuditEntry"] {
+    seq = 3
+    type = refund_issued
+    amount = 800
+    prevHash = 7be2...
+    hash = c90d...
+  }
+  class h["hook : ApprovalHook"] {
+    token = call-5c8d.1.1
+    decision = approved
+    by = ana
+  }
+  class d["decision : PolicyDecision"] {
+    requiresApproval = true
+    approvalsNeeded = 1
+  }
+  e2 --> e1 : prevHash
+  e3 --> e2 : prevHash
+  h ..> e2 : recorded in
+  d ..> h : creates

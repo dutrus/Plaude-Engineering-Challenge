@@ -1,0 +1,399 @@
+import { DurableAgent } from "@workflow/ai/agent";
+import type { UIMessageChunk } from "ai";
+import { getWorkflowMetadata, getWritable, sleep } from "workflow";
+import { z } from "zod";
+import { approvalHook } from "@/agent/hooks";
+import { INSTRUCTIONS } from "@/agent/instructions";
+import { selectModel } from "@/agent/model";
+import {
+  askInSlack,
+  audit,
+  closeEvents,
+  closeSlackMessage,
+  createRefund,
+  customerNotice,
+  emit,
+  findOrder,
+  getTimings,
+  refundedSoFar,
+  riskCheck,
+} from "@/agent/steps";
+import type { ApprovalReason, Decision, Outcome, RiskFactor } from "@/lib/events";
+import { isBypassAttempt } from "@/lib/parse";
+import { evaluateRefund, POLICY } from "@/lib/policy";
+
+/** The model is created inside a step, as the Workflow SDK requires. */
+async function modelInit() {
+  "use step";
+  return selectModel();
+}
+
+/**
+ * One customer request = one durable run.
+ *
+ * Reading order: the agent loop at the bottom decides what to do; the tools
+ * do it; requestApproval is where the run goes to sleep until a person answers.
+ */
+export async function refundWorkflow(message: string, customerId: string) {
+  "use workflow";
+
+  const runId = getWorkflowMetadata().workflowRunId;
+  await audit(runId, "run_started", {
+    customerId,
+    message: message.slice(0, 160),
+  });
+
+  const bypass = isBypassAttempt(message);
+  let outcome: Outcome = "answered";
+
+  type Risk = { score: number; level: string; factors: RiskFactor[] };
+
+  /**
+   * Pauses the run until the right people decide.
+   *
+   * - One approval, or two from DIFFERENT people for large amounts.
+   * - Each approval is its own hook, created BEFORE the Slack message goes
+   *   out, so a very fast click can never arrive before the run is listening.
+   * - If nobody answers before the escalation time, it nudges again marked
+   *   ESCALATED. If nobody answers before the deadline, it gives up.
+   * - Any rejection ends it. The same person approving twice does not count.
+   */
+  async function requestApproval(input: {
+    toolCallId: string;
+    amount: number | null;
+    orderId: string | null;
+    reason: ApprovalReason;
+    question?: string;
+    needed: number;
+    risk?: Risk;
+  }): Promise<{ decision: Decision; by?: string }> {
+    const timings = await getTimings();
+    const startedAt = Date.now();
+    const deadline = startedAt + timings.approvalTimeoutMs;
+    const escalateAt = startedAt + timings.escalateAfterMs;
+    const canEscalate = escalateAt < deadline;
+    const approvers: string[] = [];
+
+    type Answer = { decision: Decision; by?: string };
+
+    for (let step = 1; step <= input.needed; step++) {
+      for (let attempt = 1; ; attempt++) {
+        const token = `${input.toolCallId}.${step}.${attempt}`;
+        const hook = approvalHook.create({ token });
+        const heard = hook.then(
+          (p): Answer => ({ decision: p.decision as Decision, by: p.by }),
+        );
+        const refs = [];
+        const slackArgs = {
+          token,
+          amount: input.amount,
+          orderId: input.orderId,
+          reason: input.reason,
+          question: input.question,
+          step,
+          of: input.needed,
+          risk: input.risk,
+        };
+        const first = await askInSlack(slackArgs);
+        if (first) refs.push(first);
+
+        await emit({
+          type: "approval_requested",
+          id: `a-${token}`,
+          token,
+          amount: input.amount,
+          orderId: input.orderId,
+          reason: input.reason,
+          expiresAt: deadline,
+          step,
+          of: input.needed,
+        });
+        await audit(runId, "approval_requested", {
+          token,
+          step,
+          of: input.needed,
+          amount: input.amount,
+          orderId: input.orderId,
+          reason: input.reason,
+        });
+
+        let answer: Answer | null = await Promise.race([
+          heard,
+          sleep(new Date(canEscalate ? escalateAt : deadline)).then(() =>
+            canEscalate ? null : ({ decision: "timeout" } as Answer),
+          ),
+        ]);
+
+        if (answer === null) {
+          await emit({ type: "approval_note", token, kind: "escalated" });
+          await audit(runId, "escalated", { token, step });
+          const again = await askInSlack({ ...slackArgs, escalated: true });
+          if (again) refs.push(again);
+          answer = await Promise.race([
+            heard,
+            sleep(new Date(deadline)).then(
+              () => ({ decision: "timeout" }) as Answer,
+            ),
+          ]);
+        }
+
+        // First answer wins: release the token so a second click finds nothing.
+        hook.dispose();
+
+        await emit({
+          type: "approval_resolved",
+          token,
+          decision: answer.decision,
+          by: answer.by,
+        });
+        await audit(runId, "approval_decision", {
+          token,
+          step,
+          decision: answer.decision,
+          by: answer.by ?? null,
+        });
+
+        const who = answer.by ?? "a reviewer";
+        const repeated =
+          answer.decision === "approved" &&
+          answer.by !== undefined &&
+          approvers.includes(answer.by);
+        const closing = repeated
+          ? `:no_entry: Ignored: ${who} already approved. A different person has to give the next approval.`
+          : answer.decision === "approved"
+            ? `:white_check_mark: Approval ${step} of ${input.needed} by ${who}`
+            : answer.decision === "rejected"
+              ? `:x: Rejected by ${who}`
+              : ":hourglass: No one answered in time. The refund was not sent.";
+        for (const ref of refs) await closeSlackMessage(ref, closing);
+
+        if (answer.decision !== "approved") return answer;
+        if (repeated) {
+          await emit({ type: "approval_note", token, kind: "same_approver" });
+          await audit(runId, "approval_ignored", { token, step, by: answer.by ?? null });
+          continue;
+        }
+        approvers.push(answer.by ?? `approver-${step}`);
+        break;
+      }
+    }
+    return { decision: "approved", by: approvers.join(" + ") };
+  }
+
+  const agent = new DurableAgent({
+    model: modelInit,
+    instructions: INSTRUCTIONS,
+    tools: {
+      lookupOrder: {
+        description: "Look up an order by its number. Returns what was paid and whether it was delivered.",
+        inputSchema: z.object({ orderId: z.string().describe("Order number, ASCII digits only (0-9)") }),
+        execute: async ({ orderId }, { toolCallId }) => {
+          await emit({ type: "tool_start", id: toolCallId, name: "lookupOrder", args: { orderId } });
+          const order = await findOrder(orderId);
+          await emit({
+            type: "tool_result",
+            id: toolCallId,
+            ok: order.found,
+            summary: order.found
+              ? `Order #${order.id}, paid $${order.paid}, ${order.delivered ? "delivered" : "delivery not confirmed"}`
+              : `Order #${orderId} not found`,
+          });
+          return order;
+        },
+      },
+
+      issueRefund: {
+        description:
+          "Refund money for an order. Small amounts go out right away; larger ones wait for a person to approve. Call it once the order and amount are clear.",
+        inputSchema: z.object({
+          orderId: z.string().describe("Order number, ASCII digits only (0-9)"),
+          amount: z.number().positive().describe("Amount in USD"),
+        }),
+        execute: async ({ orderId, amount }, { toolCallId }) => {
+          await emit({ type: "tool_start", id: toolCallId, name: "issueRefund", args: { orderId, amount } });
+
+          // Never more than was paid, counting what this customer already got
+          // for this order.
+          const order = await findOrder(orderId);
+          const already = await refundedSoFar({ orderId, customerId });
+          if (!order.found || already + amount > order.paid) {
+            outcome = "answered";
+            await audit(runId, "refund_blocked", {
+              orderId,
+              amount,
+              because: order.found ? "exceeds_paid" : "order_not_found",
+              alreadyRefunded: already,
+            });
+            await emit({
+              type: "tool_result",
+              id: toolCallId,
+              ok: false,
+              summary: "Not refunded: over what was paid",
+            });
+            return { status: already > 0 ? "already_refunded" : "exceeds_paid" };
+          }
+
+          // The rule lives here, in code. Nothing the model or the customer
+          // says can move this line. It counts the refunds already given for
+          // this order, so splitting a big refund into small ones does not
+          // dodge the approval.
+          const total = already + amount;
+          const verdict = evaluateRefund(total);
+          await emit({
+            type: "policy",
+            id: `p-${toolCallId}`,
+            amount: total,
+            limit: POLICY.autoApproveUpTo,
+            requiresApproval: verdict.requiresApproval,
+            approvals: verdict.approvalsNeeded,
+          });
+          await audit(runId, "policy_evaluated", {
+            orderId,
+            amount,
+            alreadyRefunded: already,
+            requiresApproval: verdict.requiresApproval,
+            approvalsNeeded: verdict.approvalsNeeded,
+          });
+
+          if (verdict.requiresApproval) {
+            if (bypass) {
+              await emit({ type: "guardrail", id: `g-${toolCallId}` });
+              await audit(runId, "bypass_attempt_blocked", { orderId, amount });
+            }
+            const risk = await riskCheck({
+              customerId,
+              orderId,
+              amount,
+              bypassAttempt: bypass,
+            });
+            await emit({ type: "risk", id: `r-${toolCallId}`, ...risk });
+            await audit(runId, "risk_assessed", { ...risk });
+            await emit({
+              type: "message",
+              role: "agent",
+              text: await customerNotice(
+                "This refund needs a person to approve it. I have asked, and I will answer as soon as they decide.",
+                message,
+              ),
+            });
+            const answer = await requestApproval({
+              toolCallId,
+              amount,
+              orderId,
+              reason: verdict.reason,
+              question: `Refund of $${amount} for order #${orderId}`,
+              needed: verdict.approvalsNeeded,
+              risk,
+            });
+            if (answer.decision !== "approved") {
+              outcome = answer.decision === "rejected" ? "declined" : "escalated";
+              await audit(runId, "refund_blocked", {
+                orderId,
+                amount,
+                because: answer.decision,
+              });
+              await emit({
+                type: "tool_result",
+                id: toolCallId,
+                ok: false,
+                summary:
+                  answer.decision === "rejected"
+                    ? "Refund not issued: rejected"
+                    : "Refund not issued: no answer in time",
+              });
+              return { status: answer.decision };
+            }
+          }
+
+          try {
+            const refund = await createRefund({
+              runId,
+              customerId,
+              key: toolCallId,
+              orderId,
+              amount,
+            });
+            outcome = "refunded";
+            await emit({
+              type: "tool_result",
+              id: toolCallId,
+              ok: true,
+              summary: `Refund ${refund.refundId} issued`,
+            });
+            return { status: "refunded", refundId: refund.refundId };
+          } catch {
+            outcome = "escalated";
+            await audit(runId, "refund_blocked", { orderId, amount });
+            await emit({
+              type: "tool_result",
+              id: toolCallId,
+              ok: false,
+              summary: "Refund could not be issued",
+            });
+            return { status: "failed" };
+          }
+        },
+      },
+
+      requestHumanInput: {
+        description:
+          "Ask a human teammate to look at a request you cannot resolve (for example no order and no amount).",
+        inputSchema: z.object({ question: z.string().describe("What the teammate needs to know, in English") }),
+        execute: async ({ question }, { toolCallId }) => {
+          await emit({ type: "tool_start", id: toolCallId, name: "requestHumanInput", args: { question } });
+          await emit({
+            type: "policy",
+            id: `p-${toolCallId}`,
+            amount: null,
+            limit: POLICY.autoApproveUpTo,
+            requiresApproval: true,
+            approvals: 1,
+          });
+          const answer = await requestApproval({
+            toolCallId,
+            amount: null,
+            orderId: null,
+            reason: "ambiguous",
+            question,
+            needed: 1,
+          });
+          if (answer.decision === "approved") outcome = "escalated";
+          await emit({
+            type: "tool_result",
+            id: toolCallId,
+            ok: answer.decision === "approved",
+            summary:
+              answer.decision === "approved"
+                ? "Escalated to a teammate"
+                : answer.decision === "timeout"
+                  ? "No answer in time"
+                  : "Not escalated",
+          });
+          return { status: answer.decision };
+        },
+      },
+    },
+  });
+
+  try {
+    await agent.stream({
+      messages: [{ role: "user", content: message }],
+      writable: getWritable<UIMessageChunk>(),
+      maxSteps: 8,
+      onStepFinish: async (step) => {
+        if (step.text.trim()) {
+          await emit({ type: "message", role: "agent", text: step.text.trim() });
+        }
+      },
+    });
+    await audit(runId, "run_completed", { outcome });
+    await emit({ type: "done", outcome });
+  } catch {
+    await audit(runId, "run_failed", {});
+    await emit({ type: "error", message: "agent_failed" });
+  } finally {
+    await closeEvents();
+  }
+
+  return { outcome };
+}

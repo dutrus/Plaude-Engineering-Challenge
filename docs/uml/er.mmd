@@ -1,0 +1,42 @@
+erDiagram
+  CUSTOMER ||--o{ RUN : "starts"
+  RUN ||--o{ APPROVAL : "needs"
+  RUN ||--o{ AUDIT_ENTRY : "leaves"
+  ORDER ||--o{ REFUND : "receives"
+  RUN ||--o| REFUND : "issues"
+  APPROVAL ||--o| AUDIT_ENTRY : "is recorded in"
+  CUSTOMER {
+    string id PK
+  }
+  RUN {
+    string id PK
+    string customer_id FK
+    string outcome
+    datetime started_at
+  }
+  ORDER {
+    string id PK
+    decimal paid
+    boolean delivered
+  }
+  REFUND {
+    string key PK "idempotency key"
+    string run_id FK
+    string order_id FK
+    decimal amount
+  }
+  APPROVAL {
+    string token PK
+    string run_id FK
+    int step
+    int of
+    string decision
+    string by
+  }
+  AUDIT_ENTRY {
+    int seq PK
+    string run_id FK
+    string type
+    string prev_hash
+    string hash
+  }

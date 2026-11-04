@@ -1,0 +1,147 @@
+import { FatalError, getWritable } from "workflow";
+import { localize } from "@/agent/localize";
+import { appendAudit, findRefundByKey, recentRequestsBy, refundedFor } from "@/lib/audit";
+import type { AgentEvent } from "@/lib/events";
+import { getOrder } from "@/lib/orders";
+import { POLICY } from "@/lib/policy";
+import { assessRisk } from "@/lib/risk";
+import {
+  closeApprovalMessage,
+  postApproval,
+  slackConfigured,
+} from "@/lib/slack";
+
+/**
+ * Steps: the parts that touch the outside world. Each one is saved when it
+ * finishes, so a restart never repeats a refund that already went out.
+ */
+
+/** Everything the screen shows travels on one named stream. */
+export async function emit(event: AgentEvent) {
+  "use step";
+  const writer = getWritable<AgentEvent>({ namespace: "events" }).getWriter();
+  try {
+    await writer.write(event);
+  } finally {
+    writer.releaseLock();
+  }
+}
+
+export async function closeEvents() {
+  "use step";
+  await getWritable<AgentEvent>({ namespace: "events" }).close();
+}
+
+/** A fixed notice from our code, in the language the customer wrote in. */
+export async function customerNotice(english: string, customerMessage: string) {
+  "use step";
+  return localize(english, customerMessage);
+}
+
+/** Read once per run, so replays see the same timings. Shortened in tests. */
+export async function getTimings() {
+  "use step";
+  return {
+    escalateAfterMs:
+      Number(process.env.REFUND_ESCALATE_AFTER_MS) || POLICY.escalateAfterMs,
+    approvalTimeoutMs:
+      Number(process.env.REFUND_APPROVAL_TIMEOUT_MS) || POLICY.approvalTimeoutMs,
+  };
+}
+
+export async function audit(
+  runId: string,
+  type: string,
+  data: Record<string, unknown>,
+) {
+  "use step";
+  await appendAudit(runId, type, data);
+}
+
+export async function findOrder(orderId: string) {
+  "use step";
+  const order = getOrder(orderId);
+  return order
+    ? { found: true as const, ...order }
+    : { found: false as const, id: orderId };
+}
+
+/** Splitting a big refund into small ones must not dodge the approval. */
+export async function refundedSoFar(input: { orderId: string; customerId: string }) {
+  "use step";
+  return refundedFor(input.orderId, input.customerId);
+}
+
+/** Signals for the approver, from plain rules and the audit history. */
+export async function riskCheck(input: {
+  customerId: string;
+  orderId: string;
+  amount: number;
+  bypassAttempt: boolean;
+}) {
+  "use step";
+  return assessRisk({
+    amount: input.amount,
+    recentRequests: recentRequestsBy(input.customerId, 24 * 60 * 60 * 1000),
+    bypassAttempt: input.bypassAttempt,
+    orderDelivered: getOrder(input.orderId)?.delivered ?? null,
+  });
+}
+
+/**
+ * Issues the refund. Safe to retry: the key (the tool call id) is written to
+ * the audit log together with the refund, so a retried step finds it and
+ * returns the same refund instead of paying twice. It also re-checks the
+ * order, so a model cannot refund more than was paid.
+ */
+export async function createRefund(input: {
+  runId: string;
+  customerId: string;
+  key: string;
+  orderId: string;
+  amount: number;
+}) {
+  "use step";
+  const done = findRefundByKey(input.key);
+  if (done) return { refundId: String(done.data.refundId), replayed: true };
+
+  const order = getOrder(input.orderId);
+  if (!order) throw new FatalError("order_not_found");
+  if (refundedFor(input.orderId, input.customerId) + input.amount > order.paid) {
+    throw new FatalError("amount_exceeds_paid");
+  }
+
+  const refundId = "R-" + crypto.randomUUID().slice(0, 4).toUpperCase();
+  await appendAudit(input.runId, "refund_issued", {
+    key: input.key,
+    customerId: input.customerId,
+    orderId: input.orderId,
+    amount: input.amount,
+    refundId,
+  });
+  return { refundId, replayed: false };
+}
+
+export async function askInSlack(input: {
+  token: string;
+  amount: number | null;
+  orderId: string | null;
+  reason: "over_limit" | "ambiguous";
+  question?: string;
+  step?: number;
+  of?: number;
+  escalated?: boolean;
+  risk?: { score: number; level: string; factors: { code: string; n?: number }[] };
+}) {
+  "use step";
+  if (!slackConfigured()) return null;
+  return postApproval(input);
+}
+
+export async function closeSlackMessage(
+  ref: { channel: string; ts: string },
+  text: string,
+) {
+  "use step";
+  await closeApprovalMessage(ref, text);
+}

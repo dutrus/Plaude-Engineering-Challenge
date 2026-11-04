@@ -1,0 +1,33 @@
+sequenceDiagram
+  autonumber
+  actor C as Customer
+  participant UI as Screen (Next.js)
+  participant API as /api/chat
+  participant WF as refundWorkflow
+  participant AG as DurableAgent and model
+  participant TL as Tools
+  participant H as Hook (the pause)
+  participant SL as Slack
+  participant AU as Audit log
+  C->>UI: "Refund $800 for order 2210"
+  UI->>API: POST with the message
+  API->>WF: start(refundWorkflow)
+  WF->>AU: run_started
+  WF->>AG: stream(messages)
+  AG->>TL: lookupOrder
+  AG->>TL: issueRefund
+  TL->>TL: policy in code (over $50)
+  TL->>AU: policy_evaluated and risk_assessed
+  TL->>H: create(token)
+  TL->>SL: card with Approve and Reject
+  Note over WF,H: the run sleeps<br/>using no compute
+  SL->>API: click on /api/slack/interactions
+  API->>API: checks signature and approver allowlist
+  API->>H: resume(token, decision)
+  H-->>TL: approved by ana
+  TL->>AU: approval_decision
+  TL->>TL: createRefund (idempotency key)
+  TL->>AU: refund_issued
+  AG-->>WF: final text
+  WF-->>UI: streamed events (NDJSON)
+  UI-->>C: "Done, I refunded $800"

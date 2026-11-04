@@ -1,0 +1,40 @@
+flowchart TB
+  subgraph PRE["1. Presentation"]
+    direction LR
+    P1["page.tsx"] ~~~ P2["Conversation and Ledger"] ~~~ P3["AuditFooter"]
+  end
+  subgraph API["2. HTTP routes"]
+    direction LR
+    A1["/api/chat"] ~~~ A3["/api/slack/interactions"] ~~~ A5["/api/audit"]
+  end
+  subgraph ORQ["3. Durable orchestration"]
+    direction LR
+    O1["refundWorkflow"] ~~~ O2["DurableAgent"] ~~~ O3["approvalHook"]
+  end
+  subgraph DOM["4. Domain, pure code"]
+    direction LR
+    D1["policy"] ~~~ D2["risk"] ~~~ D3["audit-chain"]
+  end
+  subgraph INF["5. Infrastructure"]
+    direction LR
+    I1["steps.ts"] ~~~ I4["model.ts"] ~~~ I3["slack.ts"] ~~~ I2["audit.ts"]
+  end
+  subgraph EXT["6. External"]
+    direction LR
+    E2(("Model")) ~~~ E1(("Slack")) ~~~ E3[("audit.jsonl")]
+  end
+  PRE --> API
+  A1 --> O1
+  A3 -- "resume(token)" --> O3
+  O1 --> O2
+  O1 --> D1
+  O1 --> D2
+  O1 --> I1
+  O2 --> I4
+  A5 --> I2
+  I2 --> D3
+  I4 --> E2
+  I3 --> E1
+  I2 --> E3
+  I1 --> I3
+  E1 -. "approver click" .-> A3
