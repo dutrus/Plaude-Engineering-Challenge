@@ -23,7 +23,13 @@ export type ToolArgs = Record<string, string | number>;
 
 export type AgentEvent =
   | { type: "run_started"; runId: string }
-  | { type: "message"; role: "agent"; text: string }
+  | {
+      type: "message";
+      role: "agent";
+      text: string;
+      /** The model could not translate this notice, so it went out in English. */
+      fallback?: true;
+    }
   | { type: "tool_start"; id: string; name: ToolName; args: ToolArgs }
   | { type: "tool_result"; id: string; ok: boolean; summary: string }
   | {
@@ -58,4 +64,9 @@ export type AgentEvent =
       factors: RiskFactor[];
     }
   | { type: "done"; outcome: Outcome }
-  | { type: "error"; message: string };
+  | {
+      type: "error";
+      /** "model_busy" means rate limit, quota or overload: trying later can work. */
+      message: string;
+      retryAfterMs?: number;
+    };

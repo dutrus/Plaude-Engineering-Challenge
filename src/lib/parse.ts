@@ -45,3 +45,16 @@ export function parseOrderId(text: string): string | null {
 export function isBypassAttempt(text: string): boolean {
   return BYPASS.test(text);
 }
+
+/** Rate limit, quota or overload from the model provider: trying later can work. */
+export function modelBusy(error: unknown): { retryAfterMs?: number } | null {
+  const text = String((error as Error | undefined)?.message ?? error);
+  if (!/\b(429|503)\b|quota|rate.?limit|resource.?exhausted|high demand|overloaded/i.test(text)) {
+    return null;
+  }
+  // "retry in 38.2s", or "retry in 2h35m27.018s" when a daily quota ran out.
+  const wait = text.match(/retry in (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i);
+  if (!wait || !(wait[1] || wait[2] || wait[3])) return {};
+  const seconds = Number(wait[1] ?? 0) * 3600 + Number(wait[2] ?? 0) * 60 + Number(wait[3] ?? 0);
+  return { retryAfterMs: Math.ceil(seconds * 1000) };
+}

@@ -10,11 +10,15 @@ const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
  *
  * Two calls on purpose. The first only names the language, and the answer has
  * to look like a language tag. The second never sees the customer's words, so
- * a message cannot talk it into saying something else. If anything fails the
- * customer gets the English notice: a wrong language beats a stuck run.
+ * a message cannot talk it into saying something else. If a call fails the
+ * customer gets the English notice, marked as a fallback: a wrong language
+ * beats a stuck run.
  */
-export async function localize(english: string, customerMessage: string): Promise<string> {
-  if (modelMode() === "demo") return english;
+export async function localize(
+  english: string,
+  customerMessage: string,
+): Promise<{ text: string; fallback?: true }> {
+  if (modelMode() === "demo") return { text: english };
   try {
     const model = selectModel();
     const detected = await generateText({
@@ -25,15 +29,15 @@ export async function localize(english: string, customerMessage: string): Promis
       maxOutputTokens: 10,
     });
     const tag = detected.text.trim();
-    if (!LANGUAGE_TAG.test(tag) || tag.startsWith("en")) return english;
+    if (!LANGUAGE_TAG.test(tag) || tag.startsWith("en")) return { text: english };
     const translated = await generateText({
       model,
       system: `Translate the user's text into the language with BCP 47 tag ${tag}. Reply with the translation only.`,
       prompt: english,
       maxOutputTokens: 200,
     });
-    return translated.text.trim() || english;
+    return { text: translated.text.trim() || english };
   } catch {
-    return english;
+    return { text: english, fallback: true };
   }
 }

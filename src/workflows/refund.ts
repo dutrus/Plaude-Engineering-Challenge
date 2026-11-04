@@ -19,7 +19,7 @@ import {
   riskCheck,
 } from "@/agent/steps";
 import type { ApprovalReason, Decision, Outcome, RiskFactor } from "@/lib/events";
-import { isBypassAttempt } from "@/lib/parse";
+import { isBypassAttempt, modelBusy } from "@/lib/parse";
 import { evaluateRefund, POLICY } from "@/lib/policy";
 
 /** The model is created inside a step, as the Workflow SDK requires. */
@@ -268,14 +268,11 @@ export async function refundWorkflow(message: string, customerId: string) {
             });
             await emit({ type: "risk", id: `r-${toolCallId}`, ...risk });
             await audit(runId, "risk_assessed", { ...risk });
-            await emit({
-              type: "message",
-              role: "agent",
-              text: await customerNotice(
-                "This refund needs a person to approve it. I have asked, and I will answer as soon as they decide.",
-                message,
-              ),
-            });
+            const notice = await customerNotice(
+              "This refund needs a person to approve it. I have asked, and I will answer as soon as they decide.",
+              message,
+            );
+            await emit({ type: "message", role: "agent", ...notice });
             const answer = await requestApproval({
               toolCallId,
               amount,
@@ -388,9 +385,10 @@ export async function refundWorkflow(message: string, customerId: string) {
     });
     await audit(runId, "run_completed", { outcome });
     await emit({ type: "done", outcome });
-  } catch {
-    await audit(runId, "run_failed", {});
-    await emit({ type: "error", message: "agent_failed" });
+  } catch (error) {
+    const busy = modelBusy(error);
+    await audit(runId, "run_failed", { reason: busy ? "model_busy" : "agent_failed" });
+    await emit({ type: "error", message: busy ? "model_busy" : "agent_failed", ...busy });
   } finally {
     await closeEvents();
   }

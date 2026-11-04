@@ -26,12 +26,12 @@ export async function POST(req: Request) {
     return Response.json({ active: false });
   }
 
-  const reply = await localize(
+  const { text: reply, fallback } = await localize(
     status === "waiting"
       ? "Your refund is still waiting for a person to approve it. I will tell you as soon as they decide."
       : "I am still working on your case, one moment.",
     message,
   );
 
-  return Response.json({ active: true, status, reply });
+  return Response.json({ active: true, status, reply, fallback });
 }
