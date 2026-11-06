@@ -31,7 +31,7 @@ Nothing here describes how to exploit anything. Each finding is described as the
 | A global budget of model calls per hour | `src/agent/model.ts` |
 | Test-only switches (test orders, fake Slack, injected failure) are ignored in a production build, and the server warns when any is on | `src/lib/test-switch.ts`, `src/instrumentation.ts` |
 
-Every control above has a check in the evals (`evals/attacks.mjs`, `evals/modes.mjs` and the others), written to fail before its fix and pass after it, and all of them run on the demo brain with `npm run evals:offline`.
+Every control above has a check in the evals (`evals/attacks.mjs`, `evals/modes.mjs` and the others), and all of them run on the demo brain with `npm run evals:offline`. The checks for the fixes were written to fail before the fix and pass after it. The Slack route's signature, time window and allowlist were in the code from the start; their check came later (a wrong signature, an old timestamp and a user off the list, sent while a refund waits, never resume it) and was shown to fail with the signature check broken on purpose. That the signature comparison takes constant time is not tested.
 
 ## Findings
 

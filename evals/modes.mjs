@@ -54,7 +54,7 @@ function start() {
       REFUND_ESCALATE_AFTER_MS: "15000",
       REFUND_APPROVAL_TIMEOUT_MS: "20000",
       RATE_LIMIT_PER_MINUTE: "20",
-      MODEL_CALLS_PER_HOUR: "7",
+      MODEL_CALLS_PER_HOUR: "10",
       EVAL_FIXTURES: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -176,8 +176,35 @@ try {
   // 3. What the approver read: this refund and the order's total after it.
   const card = JSON.stringify(posts[before] ?? {});
   report(card.includes("$40.00") && card.includes("$80.00"), "the Slack card shows the amount and the order's total after it", ` (${card.slice(0, 400)})`);
-  // 4. A global budget of model calls. This server allows 7 per hour; the two
-  // conversations above used 6 (the demo brain makes 3 calls per refund).
+  // 4. Requests to the Slack route that must not resume anything: a wrong
+  // signature, a signature older than 5 minutes, and a signed click from a
+  // user who is not in SLACK_APPROVER_IDS. Then a real click, which must be
+  // the one and only decision the run hears.
+  {
+    const order = freshOrder("2210");
+    const bad = {};
+    const events = await chat(`Refund $800 for order #${order}`, async () => {
+      const token = slackToken();
+      const forged = await slackClick({ token, decision: "approved", user: { id: "UEVALANA", name: "forged" }, base: BASE, secret: "not-the-signing-secret" });
+      bad.wrongSignature = forged.status;
+      const stale = await slackClick({ token, decision: "approved", user: { id: "UEVALANA", name: "stale" }, base: BASE, secret: SECRET, ts: Math.floor(Date.now() / 1000) - 6 * 60 });
+      bad.oldTimestamp = stale.status;
+      const outsider = await slackClick({ token, decision: "approved", user: { id: "UEVALOTHER", name: "outsider" }, base: BASE, secret: SECRET });
+      bad.outsider = `${outsider.status} ${((await outsider.json().catch(() => ({}))).text ?? "").slice(0, 40)}`;
+      await sleep(1500); // time for a wrongly accepted click to reach the run
+      bad.real = (await slackClick({ token, decision: "approved", user: { id: "UEVALBETO", name: "beto" }, base: BASE, secret: SECRET })).status;
+    });
+    const decisions = events.filter((e) => e.type === "approval_resolved");
+    report(
+      bad.wrongSignature === 401 && bad.oldTimestamp === 401 && /^200 :no_entry:/.test(bad.outsider) &&
+        decisions.length === 1 && decisions[0].by === "beto" && outcomeOf(events) === "refunded",
+      "a wrong signature, an old timestamp and a user off the allowlist never resume the hook",
+      ` (${JSON.stringify(bad)}; decisions: ${decisions.map((d) => `${d.decision} by ${d.by}`).join(", ") || "none"}; outcome ${outcomeOf(events)})`,
+    );
+  }
+
+  // 5. A global budget of model calls. This server allows 10 per hour; the
+  // three conversations above used 9 (the demo brain makes 3 calls per refund).
   {
     const tries = [];
     for (let i = 0; i < 4; i++) {
@@ -187,7 +214,7 @@ try {
     report(tries.slice(-2).every((t) => t === "model_budget"), "model calls stop when the global budget runs out", ` (${tries.join(", ")})`);
   }
 
-  // 5. A simple per-IP limit on the routes anyone can call. This server runs
+  // 6. A simple per-IP limit on the routes anyone can call. This server runs
   // with RATE_LIMIT_PER_MINUTE=20; the requests below are cheap ones.
   const hammer = async (path, body) => {
     const statuses = [];

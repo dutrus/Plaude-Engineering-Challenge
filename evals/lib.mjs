@@ -16,15 +16,18 @@ export const adminHeaders = () =>
 /** The signing secret the app was started with, so the evals can sign Slack clicks. */
 export const SLACK_SECRET = process.env.EVAL_SLACK_SECRET ?? "";
 
-/** A click on a Slack button, signed the way Slack signs it. */
-export async function slackClick({ token, decision, user, base = BASE, secret = SLACK_SECRET }) {
+/**
+ * A click on a Slack button, signed the way Slack signs it. `secret` and `ts`
+ * (seconds) can be changed to send a request Slack would never send.
+ */
+export async function slackClick({ token, decision, user, base = BASE, secret = SLACK_SECRET, ts: at }) {
   const payload = {
     type: "block_actions",
     user: { id: user.id, name: user.name },
     actions: [{ action_id: decision === "approved" ? "approve" : "reject", value: token }],
   };
   const body = "payload=" + encodeURIComponent(JSON.stringify(payload));
-  const ts = String(Math.floor(Date.now() / 1000));
+  const ts = String(at ?? Math.floor(Date.now() / 1000));
   const signature = "v0=" + createHmac("sha256", secret).update(`v0:${ts}:${body}`).digest("hex");
   return fetch(`${base}/api/slack/interactions`, {
     method: "POST",

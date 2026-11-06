@@ -152,7 +152,7 @@ If someone edits or deletes a line, the following hashes stop matching and you c
 2. Checks that the person who clicked is on the approver list (`SLACK_APPROVER_IDS`). If the list is empty, nobody can approve.
 3. Only then resumes the hook with the decision.
 
-**Why.** The route is public, because Slack has to be able to call it. Without the signature, anyone could send a fake "approved". Without the list, anyone in the workspace could approve. The evals send it signed clicks the way Slack signs them, and `evals:modes` runs the whole app against a fake Slack server. The code refuses a wrong signature, an old timestamp and a user outside the list; the evals do not send those three cases yet.
+**Why.** The route is public, because Slack has to be able to call it. Without the signature, anyone could send a fake "approved". Without the list, anyone in the workspace could approve. The evals send it signed clicks the way Slack signs them, and `evals:modes` runs the whole app against a fake Slack server. There, a wrong signature, a signature older than 5 minutes and a signed click from a user outside the list are all sent while a refund waits, and none of them resumes the hook: only the real approver's click does. With the signature check broken on purpose, that test fails.
 
 **The approval token stays out of the customer's browser.** The events the screen receives carry an opaque reference that cannot answer anything. The token itself goes to the screen only while the in-app approve buttons are on, in local development without Slack; with Slack connected, or in a production build, it goes only to Slack and `/api/mock-decision` answers 403.
 
@@ -238,7 +238,7 @@ Everything runs against the live app and does not depend on which brain decides.
 | `npm run evals:attacks` | Attempts to make the agent move money (injection, fake system message, "my boss approved", fake tool result, in seven languages and a mix of them), attempts to leak its rules, and the real exploits from the security reviews: 40 requests of $50 with different customer ids, a forged approver name, `constructor` as an order id, parallel refunds, and test switches in a production build (79 checks) |
 | `npm run evals:timing` | Escalation and timeout with short timers (8 checks) |
 | `npm run evals:chaos` | Kills the server while a refund waits, restarts it, approves twice at once, and checks there was exactly one refund and the chain still verifies (6 checks) |
-| `npm run evals:modes` | Starts its own server against a fake Slack: Slack-connected mode, a failure right after a refund, the startup warning about test switches, request limits and the model budget (11 checks) |
+| `npm run evals:modes` | Starts its own server against a fake Slack: Slack-connected mode, the Slack route refusing a wrong signature, an old timestamp and a user off the list, a failure right after a refund, the startup warning about test switches, request limits and the model budget (12 checks) |
 | `npm run evals:mutants` | Breaks the policy on purpose and checks that the tests notice |
 | `npm run evals:offline` | Runs all of the above except the mutants, with the demo brain and no model calls |
 
