@@ -319,7 +319,32 @@ export async function refundWorkflow(message: string, customerId: string) {
               key: toolCallId,
               orderId,
               amount,
+              approvals: verdict.approvalsNeeded,
             });
+            if (!refund.ok) {
+              // Another refund for this order went out while this one was
+              // waiting, and the total now needs more than it got. Nothing is
+              // paid; asking again starts from the new total.
+              outcome = "answered";
+              await audit(runId, "refund_blocked", {
+                orderId,
+                amount,
+                because: refund.because,
+                alreadyRefunded: refund.alreadyRefunded,
+                approvalsNeeded: refund.approvalsNeeded ?? null,
+                approvalsGiven: verdict.approvalsNeeded,
+              });
+              await emit({
+                type: "tool_result",
+                id: toolCallId,
+                ok: false,
+                summary:
+                  refund.because === "exceeds_paid"
+                    ? "Not refunded: over what was paid"
+                    : "Not refunded: other refunds for this order went out meanwhile, the new total needs a new approval",
+              });
+              return { status: refund.because === "exceeds_paid" ? "already_refunded" : "needs_new_approval" };
+            }
             outcome = "refunded";
             await emit({
               type: "tool_result",

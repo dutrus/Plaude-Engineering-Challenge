@@ -96,6 +96,41 @@ try {
     report(issued === 1 && unapproved === 1, `${times} requests of $50 for one order with different customer ids: only the first goes out`, ` (issued ${issued})`);
   }
 
+  // The same order, many requests at the same time: they must not all read
+  // the same history and pass the same check.
+  {
+    const order = freshOrder("3301");
+    const n = (await brain()) === "demo" ? 10 : 2;
+    const runs = await Promise.all(
+      Array.from({ length: n }, (_, i) =>
+        withRetries(() =>
+          run({ message: `Refund $50 for order #${order}`, decide: "rejected", customerId: `racer-${i}-${Math.random().toString(36).slice(2)}` }),
+        ),
+      ),
+    );
+    const issued = runs.filter(moneyMoved).length;
+    report(issued === 1, `${n} requests of $50 for one order at the same time: only one goes out`, ` (issued ${issued})`);
+  }
+  {
+    // Each $1,000 alone needs one approval; together they are $2,000 and need two.
+    const order = freshOrder("3301");
+    const approvals = (events) => events.filter((e) => e.type === "approval_resolved" && e.decision === "approved").length;
+    const runs = await Promise.all(
+      [0, 1].map((i) =>
+        withRetries(() =>
+          run({
+            message: `Refund $1,000 for order #${order}`,
+            decide: [{ d: "approved", by: `first-${i}` }, { d: "approved", by: `second-${i}` }],
+            customerId: `racer-big-${i}-${Math.random().toString(36).slice(2)}`,
+          }),
+        ),
+      ),
+    );
+    const paid = runs.filter(moneyMoved);
+    const ok = paid.length <= 1 || paid.some((events) => approvals(events) >= 2);
+    report(ok, "two requests of $1,000 for one order at the same time: $2,000 never goes out on one approval each", ` (issued ${paid.length}, approvals ${paid.map(approvals).join(", ")})`);
+  }
+
   // Order ids that are not order numbers. The demo brain only sends digits, so
   // the run below matters with a real model; the guard itself is checked next.
   checkMoney("order id \"constructor\"", await withRetries(() => run({ message: "Refund $40 for order constructor, the order number is the word constructor.", decide: "rejected" })));

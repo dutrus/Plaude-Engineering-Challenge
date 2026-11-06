@@ -2,8 +2,9 @@ import { FatalError, getWritable } from "workflow";
 import { localize } from "@/agent/localize";
 import { appendAudit, findRefundByKey, recentRequestsBy, refundedFor } from "@/lib/audit";
 import type { AgentEvent } from "@/lib/events";
+import { withOrderLock } from "@/lib/order-lock";
 import { getOrder } from "@/lib/orders";
-import { isValidAmount, POLICY } from "@/lib/policy";
+import { evaluateRefund, isValidAmount, POLICY } from "@/lib/policy";
 import { assessRisk } from "@/lib/risk";
 import {
   closeApprovalMessage,
@@ -91,8 +92,13 @@ export async function riskCheck(input: {
 /**
  * Issues the refund. Safe to retry: the key (the tool call id) is written to
  * the audit log together with the refund, so a retried step finds it and
- * returns the same refund instead of paying twice. It also re-checks the
- * order, so a model cannot refund more than was paid.
+ * returns the same refund instead of paying twice.
+ *
+ * Right before paying, with the order locked, it reads the order's history
+ * again and re-runs the policy on the total as it is NOW. Other refunds may
+ * have gone out while this one waited for a person, so the approvals it got
+ * (`approvals`) must still be enough for the new total, and the total must
+ * still fit in what was paid. If not, nothing is paid.
  */
 export async function createRefund(input: {
   runId: string;
@@ -100,27 +106,45 @@ export async function createRefund(input: {
   key: string;
   orderId: string;
   amount: number;
-}) {
+  approvals: number;
+}): Promise<
+  | { ok: true; refundId: string; replayed: boolean }
+  | { ok: false; because: "exceeds_paid" | "needs_more_approvals"; alreadyRefunded: number; approvalsNeeded?: number }
+> {
   "use step";
-  const done = findRefundByKey(input.key);
-  if (done) return { refundId: String(done.data.refundId), replayed: true };
+  return withOrderLock(input.orderId, async () => {
+    const done = findRefundByKey(input.key);
+    if (done) return { ok: true as const, refundId: String(done.data.refundId), replayed: true };
 
-  if (!isValidAmount(input.amount)) throw new FatalError("invalid_amount");
-  const order = getOrder(input.orderId);
-  if (!order || order.id !== input.orderId) throw new FatalError("order_not_found");
-  if (refundedFor(order.id) + input.amount > order.paid) {
-    throw new FatalError("amount_exceeds_paid");
-  }
+    if (!isValidAmount(input.amount)) throw new FatalError("invalid_amount");
+    const order = getOrder(input.orderId);
+    if (!order || order.id !== input.orderId) throw new FatalError("order_not_found");
 
-  const refundId = "R-" + crypto.randomUUID().slice(0, 4).toUpperCase();
-  await appendAudit(input.runId, "refund_issued", {
-    key: input.key,
-    customerId: input.customerId,
-    orderId: input.orderId,
-    amount: input.amount,
-    refundId,
+    const already = refundedFor(order.id);
+    if (already + input.amount > order.paid) {
+      return { ok: false as const, because: "exceeds_paid" as const, alreadyRefunded: already };
+    }
+    const verdict = evaluateRefund(already + input.amount);
+    if (verdict.approvalsNeeded > input.approvals) {
+      return {
+        ok: false as const,
+        because: "needs_more_approvals" as const,
+        alreadyRefunded: already,
+        approvalsNeeded: verdict.approvalsNeeded,
+      };
+    }
+
+    const refundId = "R-" + crypto.randomUUID().slice(0, 4).toUpperCase();
+    await appendAudit(input.runId, "refund_issued", {
+      key: input.key,
+      customerId: input.customerId,
+      orderId: input.orderId,
+      amount: input.amount,
+      approvals: input.approvals,
+      refundId,
+    });
+    return { ok: true as const, refundId, replayed: false };
   });
-  return { refundId, replayed: false };
 }
 
 export async function askInSlack(input: {
