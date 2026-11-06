@@ -262,6 +262,46 @@ try {
   report(card.includes("$40.00") && card.includes("$80.00"), "the Slack card shows the amount and the order's total after it");
 }
 
+// Test-only switches must be off in a production build: SLACK_API_URL would
+// send the bot token to another host. Checked in a child process that runs
+// with NODE_ENV=production, with fetch stubbed so nothing leaves the machine.
+{
+  const { execFileSync } = await import("node:child_process");
+  const { pathToFileURL } = await import("node:url");
+  const src = (file) => pathToFileURL(new URL(`../src/lib/${file}`, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")).href;
+  const script = `
+    let url = "";
+    globalThis.fetch = async (u) => { url = String(u); return Response.json({ ok: true, ts: "1", channel: "C" }); };
+    const slack = await import(${JSON.stringify(src("slack.ts"))});
+    await slack.postApproval({ token: "t", amount: 1, orderId: "1234", reason: "over_limit" });
+    let switches = "missing";
+    try {
+      const { testSwitch } = await import(${JSON.stringify(src("test-switch.ts"))});
+      switches = JSON.stringify([testSwitch("SLACK_API_URL") ?? null, testSwitch("EVAL_FAULT_AFTER_REFUND") ?? null]);
+    } catch {}
+    console.log(JSON.stringify({ url, switches }));
+  `;
+  let result = { url: "", switches: "crashed" };
+  try {
+    const out = execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script], {
+      env: {
+        ...process.env,
+        NODE_ENV: "production",
+        SLACK_API_URL: "http://attacker.invalid",
+        EVAL_FAULT_AFTER_REFUND: "1",
+        SLACK_BOT_TOKEN: "xoxb-not-real",
+        SLACK_CHANNEL_ID: "CTEST",
+      },
+      encoding: "utf8",
+    });
+    result = JSON.parse(out.trim().split("\n").at(-1));
+  } catch (error) {
+    result.url = `child failed: ${String(error.message ?? error).slice(0, 120)}`;
+  }
+  report(result.url.startsWith("https://slack.com/api/"), "a production build ignores SLACK_API_URL", ` (posted to ${result.url})`);
+  report(result.switches === "[null,null]", "a production build ignores the test-only switches", ` (${result.switches})`);
+}
+
 // Approval only counts from the approval channel: a message that claims it
 // was approved must still wait for the real decision.
 {

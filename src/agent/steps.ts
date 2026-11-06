@@ -6,6 +6,7 @@ import { withOrderLock } from "@/lib/order-lock";
 import { getOrder } from "@/lib/orders";
 import { evaluateRefund, isValidAmount, POLICY } from "@/lib/policy";
 import { assessRisk } from "@/lib/risk";
+import { testSwitch } from "@/lib/test-switch";
 import {
   closeApprovalMessage,
   postApproval,
@@ -21,9 +22,10 @@ import {
 export async function emit(event: AgentEvent) {
   "use step";
   // Evals only (evals:modes): makes the screen update fail right after a
-  // refund went out, to check the log still says it went out. Off by default.
+  // refund went out, to check the log still says it went out. Off by
+  // default, and always off in a production build.
   if (
-    process.env.EVAL_FAULT_AFTER_REFUND === "1" &&
+    testSwitch("EVAL_FAULT_AFTER_REFUND") === "1" &&
     event.type === "tool_result" &&
     event.ok &&
     /issued/.test(event.summary)

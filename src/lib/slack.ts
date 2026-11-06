@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { testSwitch } from "./test-switch.ts";
 
 /**
  * Everything Slack. Optional: if the env vars are missing the agent still
@@ -133,9 +134,9 @@ export function approvalBlocks(input: {
   return blocks;
 }
 
-/** SLACK_API_URL is for tests only: it points the app at a fake Slack. */
+/** SLACK_API_URL is for tests only (a fake Slack), and ignored in production. */
 async function slackApi(method: string, body: Record<string, unknown>) {
-  const base = process.env.SLACK_API_URL || "https://slack.com/api";
+  const base = testSwitch("SLACK_API_URL") ?? "https://slack.com/api";
   const res = await fetch(`${base}/${method}`, {
     method: "POST",
     headers: {
