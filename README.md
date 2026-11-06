@@ -20,7 +20,7 @@ The customer can keep writing the whole time. Ask "how is it going?" and the age
 
 ![Refund Desk flow](docs/flow.png)
 
-The diagram source is `docs/flow.mmd` (Mermaid). More diagrams are in `docs/uml/`. The security model, the controls and the status of every review finding are in [`docs/SECURITY.md`](docs/SECURITY.md).
+The diagram source is `docs/flow.mmd` (Mermaid). More diagrams are in `docs/uml/`. The design in detail, with the reasoning behind each decision and the full tables, is in [`docs/DESIGN.md`](docs/DESIGN.md). The security model, the controls and the status of every review finding are in [`docs/SECURITY.md`](docs/SECURITY.md).
 
 ## How it fits together
 
