@@ -5,7 +5,7 @@ flowchart TB
   end
   subgraph API["2. HTTP routes"]
     direction LR
-    A1["/api/chat"] ~~~ A3["/api/slack/interactions"] ~~~ A5["/api/audit"]
+    A1["/api/chat"] ~~~ A2["/api/followup"] ~~~ A3["/api/slack/interactions"] ~~~ A4["/api/mock-decision<br/>dev only"] ~~~ A5["/api/audit<br/>admin token"]
   end
   subgraph ORQ["3. Durable orchestration"]
     direction LR
@@ -13,11 +13,11 @@ flowchart TB
   end
   subgraph DOM["4. Domain, pure code"]
     direction LR
-    D1["policy"] ~~~ D2["risk"] ~~~ D3["audit-chain"]
+    D1["policy"] ~~~ D2["risk"] ~~~ D3["audit-chain"] ~~~ D4["orders"]
   end
   subgraph INF["5. Infrastructure"]
     direction LR
-    I1["steps.ts"] ~~~ I4["model.ts"] ~~~ I3["slack.ts"] ~~~ I2["audit.ts"]
+    I1["steps.ts"] ~~~ I5["order-lock"] ~~~ I4["model.ts<br/>call budget"] ~~~ I3["slack.ts"] ~~~ I2["audit.ts"] ~~~ I6["request-guard"] ~~~ I7["dev-approver"]
   end
   subgraph EXT["6. External"]
     direction LR
@@ -25,11 +25,17 @@ flowchart TB
   end
   PRE --> API
   A1 --> O1
+  A1 --> I6
+  A2 --> I6
   A3 -- "resume(token)" --> O3
+  A4 -- "resume(token)" --> O3
+  A4 --> I7
   O1 --> O2
   O1 --> D1
   O1 --> D2
   O1 --> I1
+  I1 --> I5
+  I1 --> D4
   O2 --> I4
   A5 --> I2
   I2 --> D3

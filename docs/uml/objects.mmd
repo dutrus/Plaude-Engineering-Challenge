@@ -9,6 +9,8 @@ classDiagram
   class e2["e2 : AuditEntry"] {
     seq = 2
     type = approval_decision
+    ref = call-5c8d.1.1
+    approverId = slack:U04ANA
     by = ana
     prevHash = a13f...
     hash = 7be2...
@@ -16,18 +18,23 @@ classDiagram
   class e3["e3 : AuditEntry"] {
     seq = 3
     type = refund_issued
+    key = run-7f2a:call-5c8d
+    orderId = 2210
     amount = 800
+    approvals = 1
     prevHash = 7be2...
     hash = c90d...
   }
   class h["hook : ApprovalHook"] {
-    token = call-5c8d.1.1
+    token = call-5c8d.1.1 plus a random part
     decision = approved
+    approverId = slack:U04ANA
     by = ana
   }
   class d["decision : PolicyDecision"] {
     requiresApproval = true
     approvalsNeeded = 1
+    reason = over_limit
   }
   e2 --> e1 : prevHash
   e3 --> e2 : prevHash

@@ -5,9 +5,9 @@ flowchart TD
   C -- "Yes" --> D["lookupOrder<br/>finds the order"]
   D --> E{"Exists and within<br/>what was paid?"}
   E -- "No" --> X(["Says it cannot be done<br/>no money moves"])
-  E -- "Yes" --> F{"Policy in code<br/>counts what was already refunded"}
-  F -- "up to $50" --> R["Issue refund<br/>with an idempotency key"]
-  F -- "$50 to $1000" --> N1["1 approval<br/>needed"]
+  E -- "Yes" --> F{"Policy in code<br/>counts what the order already got"}
+  F -- "up to $50" --> R["Issue refund<br/>order locked, total counted again,<br/>policy run again, idempotency key"]
+  F -- "$50 to $1000,<br/>or rejected before" --> N1["1 approval<br/>needed"]
   F -- "over $1000" --> N2["2 approvals needed<br/>from different people"]
   H --> N1
   N1 --> K["Risk in code<br/>score and reasons"]
@@ -17,12 +17,13 @@ flowchart TD
   Q -- "Approves" --> M{"More approvals<br/>needed?"}
   M -- "Yes, a different person" --> S
   M -- "No" --> R
-  Q -- "Rejects" --> Z(["Not sent<br/>customer is told"])
+  Q -- "Rejects" --> Z(["Not sent<br/>customer is told<br/>the order now always needs a person"])
   Q -- "10 min, no answer" --> ES["Posts again<br/>marked ESCALATED"]
   ES --> Q2{"Answered<br/>within 30 min?"}
   Q2 -- "Yes" --> Q
   Q2 -- "No" --> T(["Gives up<br/>never sent on silence"])
-  R --> OK(["Customer is told<br/>it was refunded"])
+  R -- "the total still fits<br/>the approvals given" --> OK(["Customer is told<br/>it was refunded"])
+  R -- "other refunds went out meanwhile<br/>and the total needs more" --> X
 
   AU[("Audit log<br/>hash chain<br/>records every step")]
   K -.-> AU

@@ -6,7 +6,7 @@ erDiagram
   RUN ||--o| REFUND : "issues"
   APPROVAL ||--o| AUDIT_ENTRY : "is recorded in"
   CUSTOMER {
-    string id PK
+    string id PK "sent by the browser, not verified"
   }
   RUN {
     string id PK
@@ -15,23 +15,26 @@ erDiagram
     datetime started_at
   }
   ORDER {
-    string id PK
+    string id PK "3 to 8 digits"
     decimal paid
     boolean delivered
+    boolean rejected_before "read from the log"
   }
   REFUND {
-    string key PK "idempotency key"
+    string key PK "run id plus tool call id"
     string run_id FK
     string order_id FK
-    decimal amount
+    decimal amount "dollars and cents"
+    int approvals
   }
   APPROVAL {
-    string token PK
+    string ref PK "tool call, step and attempt"
     string run_id FK
     int step
     int of
     string decision
-    string by
+    string approver_id "Slack user id"
+    string by "display name"
   }
   AUDIT_ENTRY {
     int seq PK

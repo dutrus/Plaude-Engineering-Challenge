@@ -3,12 +3,16 @@ classDiagram
   class Policy {
     +autoApproveUpTo: 50
     +dualControlAbove: 1000
-    +evaluateRefund(amount) PolicyDecision
+    +isValidAmount(amount) boolean
+    +evaluateRefund(total, rejectedBefore) PolicyDecision
   }
   class PolicyDecision {
     +requiresApproval: boolean
     +approvalsNeeded: 0, 1 or 2
-    +reason
+    +reason: over_limit, ambiguous or previously_rejected
+  }
+  class OrderLock {
+    +withOrderLock(orderId, fn)
   }
   class RiskResult {
     +score: 0 to 100
@@ -25,28 +29,34 @@ classDiagram
     +hash
   }
   class Order {
-    +id
+    +id: 3 to 8 digits
     +paid
     +delivered
   }
   class AgentEvent {
     <<union type>>
     run_started
+    message
     tool_start
     tool_result
     policy
+    guardrail
     risk
     approval_requested
+    approval_note
     approval_resolved
     done
+    error
   }
   class ApprovalHook {
-    +token
+    +token: ref plus a random part
     +decision: approved or rejected
-    +by
+    +approverId: Slack user id
+    +by: display name
   }
   Policy ..> PolicyDecision : returns
   PolicyDecision ..> ApprovalHook : creates one per approval
+  OrderLock ..> Policy : runs it again right before paying
   RiskResult ..> AgentEvent : emitted as
   AuditEntry --> AuditEntry : prevHash points to the previous one
   Order ..> AuditEntry : refund_issued cites the order

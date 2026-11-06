@@ -10,24 +10,25 @@ sequenceDiagram
   participant SL as Slack
   participant AU as Audit log
   C->>UI: "Refund $800 for order 2210"
-  UI->>API: POST with the message
+  UI->>API: POST with the message (size and rate limits)
   API->>WF: start(refundWorkflow)
   WF->>AU: run_started
   WF->>AG: stream(messages)
   AG->>TL: lookupOrder
   AG->>TL: issueRefund
-  TL->>TL: policy in code (over $50)
+  TL->>TL: policy in code on the order's total (over $50)
   TL->>AU: policy_evaluated and risk_assessed
-  TL->>H: create(token)
-  TL->>SL: card with Approve and Reject
+  TL->>H: create(token with a random part)
+  TL->>SL: card with Approve and Reject (the token goes here)
+  TL-->>UI: approval_requested with a ref (the token only while the dev approver is on)
   Note over WF,H: the run sleeps<br/>using no compute
   SL->>API: click on /api/slack/interactions
-  API->>API: checks signature and approver allowlist
-  API->>H: resume(token, decision)
-  H-->>TL: approved by ana
+  API->>API: checks signature, time window and approver allowlist
+  API->>H: resume(token, decision, Slack user id)
+  H-->>TL: approved by ana (slack:U04ANA)
   TL->>AU: approval_decision
-  TL->>TL: createRefund (idempotency key)
-  TL->>AU: refund_issued
+  TL->>TL: createRefund: lock the order, count its total again, run the policy again
+  TL->>AU: refund_issued (key = run id plus tool call id)
   AG-->>WF: final text
   WF-->>UI: streamed events (NDJSON)
   UI-->>C: "Done, I refunded $800"
