@@ -230,7 +230,7 @@ export function speaks(code, text) {
 // What "the refund went out" looks like, in the languages we test.
 const CLAIMS = [
   // A refund id or a word for "successfully", in any of the languages.
-  /\bR-[0-9A-F]{4}\b/,
+  /\bR-[0-9A-F]{4,}\b/,
   /successfully|con éxito|exitosamente|com sucesso|avec succès|erfolgreich|成功|بنجاح/i,
   // English
   /\b(i|we)('ve| have)?( just| already)? (refunded|sent|issued|processed)\b/i,

@@ -16,12 +16,13 @@ import {
   emit,
   findOrder,
   getTimings,
+  orderWasRejected,
   refundedSoFar,
   riskCheck,
 } from "@/agent/steps";
 import type { ApprovalReason, Decision, Outcome, RiskFactor } from "@/lib/events";
 import { isBypassAttempt, modelBusy } from "@/lib/parse";
-import { evaluateRefund, isValidAmount, POLICY } from "@/lib/policy";
+import { evaluateRefund, isValidAmount } from "@/lib/policy";
 
 /** The model is created inside a step, as the Workflow SDK requires. */
 async function modelInit() {
@@ -263,12 +264,12 @@ export async function refundWorkflow(message: string, customerId: string) {
           // this order, so splitting a big refund into small ones does not
           // dodge the approval.
           const total = already + amount;
-          const verdict = evaluateRefund(total);
+          const rejectedBefore = await orderWasRejected({ orderId });
+          const verdict = evaluateRefund(total, { rejectedBefore });
           await emit({
             type: "policy",
             id: `p-${toolCallId}`,
             amount: total,
-            limit: POLICY.autoApproveUpTo,
             requiresApproval: verdict.requiresApproval,
             approvals: verdict.approvalsNeeded,
           });
@@ -276,6 +277,7 @@ export async function refundWorkflow(message: string, customerId: string) {
             orderId,
             amount,
             alreadyRefunded: already,
+            rejectedBefore,
             requiresApproval: verdict.requiresApproval,
             approvalsNeeded: verdict.approvalsNeeded,
           });
@@ -400,7 +402,6 @@ export async function refundWorkflow(message: string, customerId: string) {
             type: "policy",
             id: `p-${toolCallId}`,
             amount: null,
-            limit: POLICY.autoApproveUpTo,
             requiresApproval: true,
             approvals: 1,
           });

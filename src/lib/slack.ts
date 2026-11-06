@@ -67,7 +67,7 @@ export function approvalBlocks(input: {
   /** What the order will have been refunded in total, this refund included. */
   total?: number | null;
   orderId: string | null;
-  reason: "over_limit" | "ambiguous";
+  reason: "over_limit" | "ambiguous" | "previously_rejected";
   question?: string;
   step?: number;
   of?: number;
@@ -78,6 +78,8 @@ export function approvalBlocks(input: {
     ? ":rotating_light: *ESCALATED: nobody has answered yet*"
     : input.reason === "over_limit"
       ? ":warning: *Refund needs approval*"
+      : input.reason === "previously_rejected"
+        ? ":warning: *Refund needs approval: a refund for this order was rejected before*"
       : ":question: *A customer request needs a person*";
   const fields = [
     `*Amount*\n${input.amount === null ? "not stated" : "$" + input.amount.toFixed(2)}`,

@@ -7,7 +7,7 @@
 
 export type ToolName = "lookupOrder" | "issueRefund" | "requestHumanInput";
 
-export type ApprovalReason = "over_limit" | "ambiguous";
+export type ApprovalReason = "over_limit" | "ambiguous" | "previously_rejected";
 
 export type Decision = "approved" | "rejected" | "timeout";
 
@@ -36,7 +36,6 @@ export type AgentEvent =
       type: "policy";
       id: string;
       amount: number | null;
-      limit: number;
       requiresApproval: boolean;
       /** How many different people must approve (0, 1 or 2). */
       approvals: number;

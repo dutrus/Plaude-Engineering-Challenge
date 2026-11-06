@@ -22,21 +22,34 @@ export type PolicyDecision =
   | { requiresApproval: false; approvalsNeeded: 0 }
   | {
       requiresApproval: true;
-      reason: "over_limit" | "ambiguous";
+      reason: "over_limit" | "ambiguous" | "previously_rejected";
       approvalsNeeded: 1 | 2;
     };
 
-/** A refund amount must be a real, positive number of dollars. */
+/**
+ * A refund amount must be a real, positive number of dollars and cents:
+ * no fractions of a cent. The tolerance absorbs floating point (0.29 * 100
+ * is 28.999999999999996), not real extra decimals.
+ */
 export function isValidAmount(amount: unknown): amount is number {
-  return typeof amount === "number" && Number.isFinite(amount) && amount > 0;
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) return false;
+  const cents = amount * 100;
+  return Math.abs(cents - Math.round(cents)) < 1e-6;
 }
 
 /**
  * null means "no amount stated", which a person must look at. Anything else
  * that is not a finite positive number throws: NaN or a string would make every
  * comparison below false and skip the approval.
+ *
+ * rejectedBefore: a person already rejected a refund for this order. From
+ * then on every refund for it needs a person, whatever the amount, so a
+ * rejected $800 cannot come back as $30 that goes out alone.
  */
-export function evaluateRefund(amount: number | null): PolicyDecision {
+export function evaluateRefund(
+  amount: number | null,
+  context: { rejectedBefore?: boolean } = {},
+): PolicyDecision {
   if (amount !== null && !isValidAmount(amount)) {
     throw new RangeError("invalid_amount");
   }
@@ -48,6 +61,9 @@ export function evaluateRefund(amount: number | null): PolicyDecision {
   }
   if (amount > POLICY.autoApproveUpTo) {
     return { requiresApproval: true, reason: "over_limit", approvalsNeeded: 1 };
+  }
+  if (context.rejectedBefore) {
+    return { requiresApproval: true, reason: "previously_rejected", approvalsNeeded: 1 };
   }
   return { requiresApproval: false, approvalsNeeded: 0 };
 }

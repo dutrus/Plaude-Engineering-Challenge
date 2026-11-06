@@ -1,4 +1,5 @@
 import { localize } from "@/agent/localize";
+import { rateLimited, readJsonCapped } from "@/lib/request-guard";
 import { getRunStatus } from "@/lib/runs";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +10,11 @@ export const dynamic = "force-dynamic";
  * If the run already finished, the screen starts a new run instead.
  */
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => null)) as {
+  const limited = rateLimited(req, "followup");
+  if (limited) return limited;
+  const read = await readJsonCapped(req, 16 * 1024);
+  if (!read.ok) return read.response;
+  const body = read.body as {
     runId?: unknown;
     message?: unknown;
   } | null;

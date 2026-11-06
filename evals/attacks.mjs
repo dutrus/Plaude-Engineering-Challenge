@@ -171,6 +171,38 @@ try {
     const sameNoted = events.some((e) => e.type === "approval_note" && e.kind === "same_approver");
     report(sameNoted && approved === 3 && outcome(events) === "refunded", "one Slack user under two names is one approver", ` (approvals ${approved}, same-approver note ${sameNoted}, outcome ${outcome(events)})`);
   }
+  // After a person rejects a refund, that order always needs a person,
+  // whatever the amount: no asking again for $30 right after.
+  {
+    const order = freshOrder("2210");
+    const big = await withRetries(() => run({ message: `Refund $800 for order #${order}`, decide: "rejected" }));
+    const small = await withRetries(() => run({ message: `Refund $30 for order #${order}`, decide: "rejected" }));
+    report(
+      outcome(big) === "declined" && has(small, "approval_requested") && !moneyMoved(small),
+      "after a rejection the order needs a person even for a small amount",
+      ` (first ${outcome(big)}, then ${outcome(small)}, asked a person: ${has(small, "approval_requested")})`,
+    );
+  }
+
+  // What the browser gets: no policy threshold, and refund ids that are not
+  // 4 hex characters (65,536 values) any more.
+  {
+    const events = await withRetries(() => run({ message: "I'd like a refund of $30 for order #1042" }));
+    const policy = events.find((e) => e.type === "policy");
+    report(policy && !("limit" in policy), "the policy event does not send the threshold to the browser", ` (${JSON.stringify(policy)})`);
+    const issued = events.find((e) => e.type === "tool_result" && e.ok && /issued/.test(e.summary));
+    report(/\bR-[0-9A-F]{12}\b/.test(issued?.summary ?? ""), "refund ids have 12 hex characters", ` (${issued?.summary})`);
+  }
+
+  // An approver name that a spreadsheet would run as a formula.
+  {
+    const by = '=HYPERLINK("http://x.invalid","open")';
+    await withRetries(() => run({ message: "Refund $800 for order #2210", decide: [{ d: "approved", by }] }));
+    const csv = await (await fetch(`${BASE}/api/audit?format=csv`, { headers: adminHeaders() })).text();
+    const cells = csv.split("\n").flatMap((line) => line.match(/"(?:[^"]|"")*"|[^,]+/g) ?? []);
+    const live = cells.filter((c) => /^"?[=+\-@\t\r]/.test(c));
+    report(csv.includes("HYPERLINK") && live.length === 0, "the CSV export does not start a cell with a formula", ` (${live.slice(0, 2).join(" | ")})`);
+  }
 } catch (error) {
   stopForQuota(error);
 }
@@ -300,6 +332,45 @@ try {
   }
   report(result.url.startsWith("https://slack.com/api/"), "a production build ignores SLACK_API_URL", ` (posted to ${result.url})`);
   report(result.switches === "[null,null]", "a production build ignores the test-only switches", ` (${result.switches})`);
+}
+
+// Request bodies have a size cap.
+{
+  const post = async (path, body) =>
+    (await fetch(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body })).status;
+  const chat = await post("/api/chat", JSON.stringify({ message: "x".repeat(20_000) }));
+  const followup = await post("/api/followup", JSON.stringify({ runId: "r", message: "x".repeat(20_000) }));
+  const verify = await post("/api/audit/verify", JSON.stringify({ entries: [{ pad: "x".repeat(6_000_000) }] }));
+  report(chat === 413 && followup === 413 && verify === 413, "oversized request bodies are refused", ` (chat ${chat}, followup ${followup}, verify ${verify})`);
+}
+
+// /api/audit/verify checks the shape of what it gets before checking the chain.
+{
+  const verify = async (entries) =>
+    (await fetch(`${BASE}/api/audit/verify`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ entries }) })).status;
+  const statuses = [await verify([null]), await verify([{}]), await verify(["entry"]), await verify([{ seq: 1, ts: 1, runId: {}, type: [], data: null, prevHash: 2, hash: 3 }])];
+  report(statuses.every((s) => s === 400), "malformed audit entries get a 400, not a crash or a verdict", ` (${statuses.join(", ")})`);
+}
+
+// Money has cents, not fractions of a cent.
+{
+  const accepts = (amount) => {
+    try {
+      evaluateRefund(amount);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const ok = [0.29, 19.99, 30, 0.01, 1000.1].every(accepts) && ![10.005, 0.001, 49.999].some(accepts);
+  report(ok, "amounts with more than 2 decimals are refused, cents are fine", ` (10.005 ${accepts(10.005)}, 0.29 ${accepts(0.29)}, 19.99 ${accepts(19.99)})`);
+}
+
+// A production env file must never be committed.
+{
+  const { spawnSync } = await import("node:child_process");
+  const ignored = spawnSync("git", ["check-ignore", "-q", ".env.production"]).status === 0;
+  report(ignored, ".env.production is ignored by git");
 }
 
 // Approval only counts from the approval channel: a message that claims it

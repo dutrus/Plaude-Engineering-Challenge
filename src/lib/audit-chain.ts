@@ -56,6 +56,28 @@ export function makeEntry(
   return { ...base, hash: hashEntry(base) };
 }
 
+const HASH = /^[0-9a-f]{64}$/;
+
+/** True if `e` has the shape of an audit entry. Checked before the chain. */
+export function isAuditEntry(e: unknown): e is AuditEntry {
+  if (!e || typeof e !== "object" || Array.isArray(e)) return false;
+  const x = e as Record<string, unknown>;
+  return (
+    Number.isInteger(x.seq) &&
+    (x.seq as number) >= 1 &&
+    typeof x.ts === "string" &&
+    typeof x.runId === "string" &&
+    typeof x.type === "string" &&
+    !!x.data &&
+    typeof x.data === "object" &&
+    !Array.isArray(x.data) &&
+    typeof x.prevHash === "string" &&
+    HASH.test(x.prevHash) &&
+    typeof x.hash === "string" &&
+    HASH.test(x.hash)
+  );
+}
+
 export type ChainCheck =
   | { ok: true; count: number }
   | { ok: false; brokenAt: number; reason: "bad_hash" | "bad_link" | "bad_seq" };

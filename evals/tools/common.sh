@@ -39,6 +39,9 @@ native_path() {
 export EVAL_SLACK_SECRET="eval-slack-$RANDOM$RANDOM"
 export AUDIT_ADMIN_TOKEN="eval-admin-$RANDOM$RANDOM$RANDOM"
 export EVAL_SLACK_APPROVERS="UEVALANA,UEVALBETO"
+# The suites send hundreds of requests a minute from one IP. evals:modes sets
+# its own low limit to test the limiter itself.
+export RATE_LIMIT_PER_MINUTE=100000
 
 # Empty values win over .env, which keeps a run on the demo brain and off any
 # quota, and off any real Slack workspace (no bot token: approvals stay in the app).

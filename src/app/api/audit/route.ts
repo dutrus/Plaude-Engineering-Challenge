@@ -41,19 +41,19 @@ export function GET(req: Request) {
   const entries = runId ? all.filter((e) => e.runId === runId) : all;
 
   if (url.searchParams.get("format") === "csv") {
-    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    // Every cell is quoted, and a cell that a spreadsheet would run as a
+    // formula (=, +, -, @, tab, return) gets a leading apostrophe.
+    const esc = (v: unknown) => {
+      const text = String(v ?? "");
+      const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const rows = [
       ["seq", "timestamp", "run", "event", "by", "data", "hash"].join(","),
       ...entries.map((e) =>
-        [
-          e.seq,
-          e.ts,
-          e.runId,
-          e.type,
-          esc(e.data.by),
-          esc(JSON.stringify(e.data)),
-          e.hash,
-        ].join(","),
+        [e.seq, e.ts, e.runId, e.type, e.data.by, JSON.stringify(e.data), e.hash]
+          .map(esc)
+          .join(","),
       ),
     ];
     return new Response(rows.join("\n"), {

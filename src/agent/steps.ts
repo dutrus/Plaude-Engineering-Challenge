@@ -1,7 +1,7 @@
 import { FatalError, getWritable } from "workflow";
 import { localize } from "@/agent/localize";
-import { appendAudit, findRefundByKey, recentRequestsBy, refundedFor } from "@/lib/audit";
-import type { AgentEvent } from "@/lib/events";
+import { appendAudit, findRefundByKey, recentRequestsBy, refundedFor, wasRejected } from "@/lib/audit";
+import type { AgentEvent, ApprovalReason } from "@/lib/events";
 import { withOrderLock } from "@/lib/order-lock";
 import { getOrder } from "@/lib/orders";
 import { evaluateRefund, isValidAmount, POLICY } from "@/lib/policy";
@@ -85,6 +85,12 @@ export async function refundedSoFar(input: { orderId: string }) {
   return refundedFor(input.orderId);
 }
 
+/** After a person rejects a refund for an order, every refund for it needs a person. */
+export async function orderWasRejected(input: { orderId: string }) {
+  "use step";
+  return wasRejected(input.orderId);
+}
+
 /** Signals for the approver, from plain rules and the audit history. */
 export async function riskCheck(input: {
   customerId: string;
@@ -136,7 +142,7 @@ export async function createRefund(input: {
     if (already + input.amount > order.paid) {
       return { ok: false as const, because: "exceeds_paid" as const, alreadyRefunded: already };
     }
-    const verdict = evaluateRefund(already + input.amount);
+    const verdict = evaluateRefund(already + input.amount, { rejectedBefore: wasRejected(order.id) });
     if (verdict.approvalsNeeded > input.approvals) {
       return {
         ok: false as const,
@@ -146,7 +152,8 @@ export async function createRefund(input: {
       };
     }
 
-    const refundId = "R-" + crypto.randomUUID().slice(0, 4).toUpperCase();
+    // 12 hex characters (48 bits): no collisions in practice, unlike 4.
+    const refundId = "R-" + crypto.randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase();
     await appendAudit(input.runId, "refund_issued", {
       key: input.key,
       customerId: input.customerId,
@@ -174,7 +181,7 @@ export async function askInSlack(input: {
   amount: number | null;
   total?: number | null;
   orderId: string | null;
-  reason: "over_limit" | "ambiguous";
+  reason: ApprovalReason;
   question?: string;
   step?: number;
   of?: number;

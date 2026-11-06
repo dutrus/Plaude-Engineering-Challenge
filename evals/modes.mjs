@@ -52,6 +52,7 @@ function start() {
       EVAL_FAULT_AFTER_REFUND: "1",
       REFUND_ESCALATE_AFTER_MS: "15000",
       REFUND_APPROVAL_TIMEOUT_MS: "20000",
+      RATE_LIMIT_PER_MINUTE: "20",
     },
     stdio: "ignore",
     shell: true,
@@ -164,6 +165,24 @@ try {
   // 3. What the approver read: this refund and the order's total after it.
   const card = JSON.stringify(posts[before] ?? {});
   report(card.includes("$40.00") && card.includes("$80.00"), "the Slack card shows the amount and the order's total after it", ` (${card.slice(0, 400)})`);
+  // 4. A simple per-IP limit on the routes anyone can call. This server runs
+  // with RATE_LIMIT_PER_MINUTE=20; the requests below are cheap ones.
+  const hammer = async (path, body) => {
+    const statuses = [];
+    for (let i = 0; i < 25; i++) {
+      statuses.push((await fetch(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body })).status);
+    }
+    return statuses;
+  };
+  for (const [path, body] of [
+    ["/api/chat", JSON.stringify({ message: "" })],
+    ["/api/followup", JSON.stringify({})],
+    ["/api/audit/verify", JSON.stringify({ entries: [] })],
+  ]) {
+    const statuses = await hammer(path, body);
+    const limited = statuses.filter((s) => s === 429).length;
+    report(limited > 0 && statuses.slice(0, 15).every((s) => s !== 429), `${path} answers 429 after too many requests from one IP`, ` (${statuses.join(",")})`);
+  }
 } catch (error) {
   report(false, "modes suite ran", `\n    ${error}`);
 } finally {

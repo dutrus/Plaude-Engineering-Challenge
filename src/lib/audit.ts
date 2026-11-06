@@ -57,6 +57,13 @@ export function findRefundByKey(key: string): AuditEntry | undefined {
   return readAudit().find((e) => e.type === "refund_issued" && e.data.key === key);
 }
 
+/** True if a person ever rejected a refund for this order. */
+export function wasRejected(orderId: string): boolean {
+  return readAudit().some(
+    (e) => e.type === "refund_blocked" && e.data.orderId === orderId && e.data.because === "rejected",
+  );
+}
+
 /**
  * Money already refunded for this order, to anyone, from the log. Not per
  * customer: the customer id comes from the browser, so counting per customer

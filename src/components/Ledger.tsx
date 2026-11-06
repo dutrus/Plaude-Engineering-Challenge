@@ -86,10 +86,7 @@ export function Ledger({ d, entries, onDecide }: Props) {
                               ? d.policyNeedsTwo
                               : d.policyNeeds
                             : d.policyOk,
-                          {
-                            amount: money(e.amount),
-                            limit: money(e.limit),
-                          },
+                          { amount: money(e.amount) },
                         )}
                   </div>
                 </>

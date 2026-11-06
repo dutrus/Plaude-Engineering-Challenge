@@ -1,5 +1,6 @@
 import { start } from "workflow/api";
 import type { AgentEvent } from "@/lib/events";
+import { rateLimited, readJsonCapped } from "@/lib/request-guard";
 import { setRunStatus } from "@/lib/runs";
 import { refundWorkflow } from "@/workflows/refund";
 
@@ -11,7 +12,11 @@ export const dynamic = "force-dynamic";
  * if the tab closes, the workflow keeps going (and keeps waiting for Slack).
  */
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => null)) as {
+  const limited = rateLimited(req, "chat");
+  if (limited) return limited;
+  const read = await readJsonCapped(req, 16 * 1024);
+  if (!read.ok) return read.response;
+  const body = read.body as {
     message?: unknown;
     customerId?: unknown;
   } | null;

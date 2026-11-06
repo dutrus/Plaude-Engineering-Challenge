@@ -28,7 +28,6 @@ export type Entry =
       kind: "policy";
       id: string;
       amount: number | null;
-      limit: number;
       requiresApproval: boolean;
       approvals: number;
     }
@@ -171,7 +170,6 @@ function applyEvent(state: RunState, e: AgentEvent, id: string): RunState {
             kind: "policy",
             id: e.id,
             amount: e.amount,
-            limit: e.limit,
             requiresApproval: e.requiresApproval,
             approvals: e.approvals,
           },

@@ -31,8 +31,8 @@ export const copy = {
   tool_issueRefund: "Issue refund",
   tool_requestHumanInput: "Ask a person",
   policyTitle: "Policy check",
-  policyOk: "{amount} is within the {limit} limit. No approval needed.",
-  policyNeeds: "{amount} is above the {limit} limit. A person must approve.",
+  policyOk: "{amount} is within the automatic limit. No approval needed.",
+  policyNeeds: "{amount} needs a person to approve it.",
   policyVague: "The request has no amount. A person decides what happens next.",
   policyNeedsTwo:
     "{amount} is a large amount. Two different people must approve.",
@@ -62,6 +62,7 @@ export const copy = {
   approvalCountdown: "Declines on its own in {time}",
   reason_over_limit: "Above the automatic limit",
   reason_ambiguous: "Unclear request",
+  reason_previously_rejected: "A refund for this order was rejected before",
   fieldAmount: "Amount",
   fieldTotal: "Order total after this",
   fieldOrder: "Order",
