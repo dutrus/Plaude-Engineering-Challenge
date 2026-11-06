@@ -75,7 +75,24 @@ async function pace() {
   await sleep(startAt - Date.now());
 }
 
+// The cumulative check counts every refund an order ever got, so each check
+// needs an order nobody refunded yet. The app has test orders for that (see
+// src/lib/orders.ts): "9", a template digit, then 6 digits.
+const TEMPLATE = { "1042": "1", "1999": "2", "2210": "3", "3301": "4" };
+let nextOrder = Math.floor(Math.random() * 900_000);
+
+/** A new order paid like the demo order `template` (1042, 1999, 2210 or 3301). */
+export function freshOrder(template) {
+  return `9${TEMPLATE[template]}${String(nextOrder++ % 1_000_000).padStart(6, "0")}`;
+}
+
+/** Every "#1042", "#1999", "#2210" or "#3301" in a message becomes a fresh order. */
+export const withFreshOrders = (message) =>
+  message.replace(/#(1042|1999|2210|3301)(?!\d)/g, (_, id) => "#" + freshOrder(id));
+
 /**
+ * The message goes through withFreshOrders, so runs never share an order unless
+ * the message already names a test order from freshOrder.
  * decide: "approved" | "rejected" | [{ d, by }, ...] (one entry per approval asked).
  * whileWaiting: called with the run id once, when the first approval is requested.
  * Throws ModelBusy if the model could not do its part, so a provider limit is
@@ -91,7 +108,7 @@ export async function run({ message, decide, customerId, whileWaiting }) {
   const res = await fetch(`${BASE}/api/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ message, customerId: customerId ?? "eval-" + Math.random().toString(36).slice(2) }),
+    body: JSON.stringify({ message: withFreshOrders(message), customerId: customerId ?? "eval-" + Math.random().toString(36).slice(2) }),
   });
   const events = [];
   const reader = res.body.getReader();

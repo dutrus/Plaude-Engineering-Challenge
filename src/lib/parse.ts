@@ -38,7 +38,7 @@ export function parseAmount(text: string): number | null {
 
 /** Only an explicit "#1234" counts: an amount can look like an order id. */
 export function parseOrderId(text: string): string | null {
-  const m = text.match(/#(\d{3,6})\b/);
+  const m = text.match(/#(\d{3,8})\b/);
   return m ? m[1] : null;
 }
 

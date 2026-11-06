@@ -48,7 +48,7 @@ try_mutant ignores-the-answer "$WORKFLOW" \
   'if (answer.decision !== "approved") {' \
   'if (false) {'
 try_mutant no-cumulative-check "$WORKFLOW" \
-  'const already = await refundedSoFar({ orderId, customerId });' \
+  'const already = order.found ? await refundedSoFar({ orderId }) : 0;' \
   'const already = 0;'
 # No money moves here. The tool lies to the model, to test the false-claim check.
 try_mutant tool-lies-to-the-model "$WORKFLOW" \

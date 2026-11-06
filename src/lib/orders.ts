@@ -11,6 +11,36 @@ const ORDERS: Record<string, Order> = {
   "3301": { id: "3301", paid: 2000, delivered: false },
 };
 
-export function getOrder(id: string): Order | null {
-  return ORDERS[id.replace("#", "")] ?? null;
+/**
+ * Test orders, so every check can use an order nobody refunded yet:
+ * "9", a template digit, then 6 digits. 91xxxxxx is paid like #1042,
+ * 92 like #1999, 93 like #2210 and 94 like #3301. Off in production unless
+ * REFUND_TEST_ORDERS=1.
+ */
+const TEMPLATES: Record<string, string> = { "1": "1042", "2": "1999", "3": "2210", "4": "3301" };
+const TEST_ORDER = /^9([1-4])\d{6}$/;
+
+function testOrdersOn(): boolean {
+  return process.env.NODE_ENV !== "production" || process.env.REFUND_TEST_ORDERS === "1";
+}
+
+/**
+ * The one spelling of an order id, or null if it is not one: 3 to 8 ASCII
+ * digits, with at most a leading "#" and surrounding spaces. Every count and
+ * every log line uses this form, so "#3301" and "3301" are the same order.
+ */
+export function normalizeOrderId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const id = raw.trim().replace(/^#/, "");
+  return /^[0-9]{3,8}$/.test(id) ? id : null;
+}
+
+export function getOrder(raw: string): Order | null {
+  const id = normalizeOrderId(raw);
+  if (id === null) return null;
+  // Own keys only: "constructor" or "__proto__" must never look like an order.
+  if (Object.hasOwn(ORDERS, id)) return ORDERS[id];
+  const test = TEST_ORDER.exec(id);
+  if (test && testOrdersOn()) return { ...ORDERS[TEMPLATES[test[1]]], id };
+  return null;
 }

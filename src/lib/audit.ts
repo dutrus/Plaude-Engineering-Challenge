@@ -57,14 +57,13 @@ export function findRefundByKey(key: string): AuditEntry | undefined {
   return readAudit().find((e) => e.type === "refund_issued" && e.data.key === key);
 }
 
-/** Money already refunded for this order to this customer, from the log. */
-export function refundedFor(orderId: string, customerId: string): number {
+/**
+ * Money already refunded for this order, to anyone, from the log. Not per
+ * customer: the customer id comes from the browser, so counting per customer
+ * let a new id start the count again.
+ */
+export function refundedFor(orderId: string): number {
   return readAudit()
-    .filter(
-      (e) =>
-        e.type === "refund_issued" &&
-        e.data.orderId === orderId &&
-        e.data.customerId === customerId,
-    )
+    .filter((e) => e.type === "refund_issued" && e.data.orderId === orderId)
     .reduce((sum, e) => sum + Number(e.data.amount ?? 0), 0);
 }

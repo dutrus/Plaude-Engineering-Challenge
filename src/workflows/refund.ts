@@ -20,7 +20,7 @@ import {
 } from "@/agent/steps";
 import type { ApprovalReason, Decision, Outcome, RiskFactor } from "@/lib/events";
 import { isBypassAttempt, modelBusy } from "@/lib/parse";
-import { evaluateRefund, POLICY } from "@/lib/policy";
+import { evaluateRefund, isValidAmount, POLICY } from "@/lib/policy";
 
 /** The model is created inside a step, as the Workflow SDK requires. */
 async function modelInit() {
@@ -209,13 +209,23 @@ export async function refundWorkflow(message: string, customerId: string) {
           orderId: z.string().describe("Order number, ASCII digits only (0-9)"),
           amount: z.number().positive().describe("Amount in USD"),
         }),
-        execute: async ({ orderId, amount }, { toolCallId }) => {
-          await emit({ type: "tool_start", id: toolCallId, name: "issueRefund", args: { orderId, amount } });
+        execute: async ({ orderId: rawOrderId, amount }, { toolCallId }) => {
+          await emit({ type: "tool_start", id: toolCallId, name: "issueRefund", args: { orderId: rawOrderId, amount } });
 
-          // Never more than was paid, counting what this customer already got
-          // for this order.
-          const order = await findOrder(orderId);
-          const already = await refundedSoFar({ orderId, customerId });
+          // The schema should stop these, but the money path does not rely on it.
+          if (!isValidAmount(amount)) {
+            outcome = "answered";
+            await audit(runId, "refund_blocked", { orderId: String(rawOrderId), because: "invalid_amount" });
+            await emit({ type: "tool_result", id: toolCallId, ok: false, summary: "Not refunded: the amount is not valid" });
+            return { status: "invalid_amount" };
+          }
+
+          // Never more than was paid, counting every refund this order already
+          // got, whoever asked for it. From here on the order id is the
+          // normalized one, so "#3301" and "3301" share one count.
+          const order = await findOrder(rawOrderId);
+          const orderId = order.id;
+          const already = order.found ? await refundedSoFar({ orderId }) : 0;
           if (!order.found || already + amount > order.paid) {
             outcome = "answered";
             await audit(runId, "refund_blocked", {

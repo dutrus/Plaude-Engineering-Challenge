@@ -26,7 +26,20 @@ export type PolicyDecision =
       approvalsNeeded: 1 | 2;
     };
 
+/** A refund amount must be a real, positive number of dollars. */
+export function isValidAmount(amount: unknown): amount is number {
+  return typeof amount === "number" && Number.isFinite(amount) && amount > 0;
+}
+
+/**
+ * null means "no amount stated", which a person must look at. Anything else
+ * that is not a finite positive number throws: NaN or a string would make every
+ * comparison below false and skip the approval.
+ */
 export function evaluateRefund(amount: number | null): PolicyDecision {
+  if (amount !== null && !isValidAmount(amount)) {
+    throw new RangeError("invalid_amount");
+  }
   if (amount === null) {
     return { requiresApproval: true, reason: "ambiguous", approvalsNeeded: 1 };
   }

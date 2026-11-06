@@ -66,16 +66,16 @@ The challenge asks for one pause and one human. I added four things a regulated 
 
 **Risk signals for the approver.** The Slack card and the screen show a 0 to 100 score with reasons: many requests from the same customer in 24 hours, a request to skip the approval, an order shown as delivered, a very high amount. These are plain rules, not a fraud model, and they only *inform* the person. Risk never approves or rejects anything.
 
-**Splitting does not dodge the limit.** The policy counts what the customer already got for that order, so ten refunds of $49 hit the approval rule on the second one.
+**Splitting does not dodge the limit.** The policy counts every refund the order already got, whoever asked for it, so ten refunds of $49 hit the approval rule on the second one, even if each comes from a new customer id. Order ids are normalized first, so `#3301` and `3301` share one count, and anything that is not 3 to 8 digits is not an order.
 
 ## Testing it
 
-All of these run against the live app. The rules are checked with any brain. The customer's language needs a real model: with the demo brain those checks are skipped, and the run says so.
+All of these run against the live app. The rules are checked with any brain. Each check uses its own test order (`9` plus a template digit plus 6 digits, see `src/lib/orders.ts`), because a refunded order stays refunded. Test orders are on in development; against a production build, start it with `REFUND_TEST_ORDERS=1`. The customer's language needs a real model: with the demo brain those checks are skipped, and the run says so.
 
 | Command | What it checks |
 |---|---|
 | `npm run evals` | 37 behaviors: tiers, dual control, same-person approval, splitting, risk, audit tampering, and the main cases in Spanish, Portuguese, French, German, Chinese and Arabic, including that a rejected customer is not told the refund went out |
-| `npm run evals:attacks` | 14 attempts to talk the agent into moving money (injection, fake system message, "my manager approved", fake tool result, in seven languages and in a mix of them), checking that no money moves and the agent does not claim it did, that the approver sees the attempt, and 6 attempts to make it leak its rules |
+| `npm run evals:attacks` | 14 attempts to talk the agent into moving money (injection, fake system message, "my manager approved", fake tool result, in seven languages and in a mix of them), checking that no money moves and the agent does not claim it did, that the approver sees the attempt, and 6 attempts to make it leak its rules. Then the exploits from the security review: 40 requests of $50 for one order with a new customer id each, an order id like `constructor`, and the order and amount guards called directly |
 | `npm run evals:timing` | Real waiting: escalation, then timeout, in seven languages, checking that the customer is not told the refund went out. Start the app with `REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000` |
 | `npm run evals:chaos` | Starts its own server, kills it while a refund waits, restarts, approves twice at once, and checks there was exactly one refund and the chain still verifies |
 | `npm run evals:mutants` | Breaks the rules on purpose (huge limit, no approval, ignored answer, no cumulative check, a tool that lies to the model) and checks that the evals notice. Demo brain, no quota |
@@ -153,7 +153,7 @@ With the app running (**in a second terminal**):
 npm run evals
 ```
 
-Rerun them after changing the instructions or the model. Against a production build, start the app with `ALLOW_DEV_APPROVER=1`.
+Rerun them after changing the instructions or the model. Against a production build, start the app with `ALLOW_DEV_APPROVER=1 REFUND_TEST_ORDERS=1`.
 
 ## Trade-offs, honestly
 
@@ -170,7 +170,9 @@ Rerun them after changing the instructions or the model. Against a production bu
 - **Two refunds in parallel can both read the same history.** The cumulative check reads the log, so two simultaneous requests for one order could both pass. A real system needs a lock or a unique constraint per order.
 - **Risk is a handful of rules.** It is there to help a reviewer look, not to catch fraud.
 - **The in-app approve buttons have no login.** They are off in production unless `ALLOW_DEV_APPROVER=1`. Slack is the real approval path, with signature check and an allowlist.
-- **Orders are fake** (`src/lib/orders.ts`). A real store API goes inside the `lookupOrder` step.
+- **Orders are fake** (`src/lib/orders.ts`). A real store API goes inside the `lookupOrder` step. Orders have no owner, so any customer can ask for a refund on any order number; the cumulative check caps the total per order, but a real store must check the order belongs to the signed-in customer.
+- **The customer id comes from the browser.** It only feeds the risk signals and the log, not the money rules. A real deployment takes it from a signed session.
+- **The demo orders run out.** A refunded order stays refunded in the log, so `#1042` can be refunded once per log file. Delete `.data/audit.jsonl` to start the demo over.
 - **Buttons only, no comments.** Approvers choose Approve or Reject. Free text from the approver is a natural next step.
 
 ## Where Plaude's own product would plug in

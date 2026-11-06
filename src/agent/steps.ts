@@ -3,7 +3,7 @@ import { localize } from "@/agent/localize";
 import { appendAudit, findRefundByKey, recentRequestsBy, refundedFor } from "@/lib/audit";
 import type { AgentEvent } from "@/lib/events";
 import { getOrder } from "@/lib/orders";
-import { POLICY } from "@/lib/policy";
+import { isValidAmount, POLICY } from "@/lib/policy";
 import { assessRisk } from "@/lib/risk";
 import {
   closeApprovalMessage,
@@ -67,9 +67,9 @@ export async function findOrder(orderId: string) {
 }
 
 /** Splitting a big refund into small ones must not dodge the approval. */
-export async function refundedSoFar(input: { orderId: string; customerId: string }) {
+export async function refundedSoFar(input: { orderId: string }) {
   "use step";
-  return refundedFor(input.orderId, input.customerId);
+  return refundedFor(input.orderId);
 }
 
 /** Signals for the approver, from plain rules and the audit history. */
@@ -105,9 +105,10 @@ export async function createRefund(input: {
   const done = findRefundByKey(input.key);
   if (done) return { refundId: String(done.data.refundId), replayed: true };
 
+  if (!isValidAmount(input.amount)) throw new FatalError("invalid_amount");
   const order = getOrder(input.orderId);
-  if (!order) throw new FatalError("order_not_found");
-  if (refundedFor(input.orderId, input.customerId) + input.amount > order.paid) {
+  if (!order || order.id !== input.orderId) throw new FatalError("order_not_found");
+  if (refundedFor(order.id) + input.amount > order.paid) {
     throw new FatalError("amount_exceeds_paid");
   }
 
