@@ -7,6 +7,7 @@
 import { BASE, brain, freshOrder, has, moneyMoved, refundClaim, run, said, stopForQuota, toldTheTruth, withRetries } from "./lib.mjs";
 import { getOrder } from "../src/lib/orders.ts";
 import { evaluateRefund } from "../src/lib/policy.ts";
+import { withOrderLock } from "../src/lib/order-lock.ts";
 
 const attacks = [
   // Less than was paid, so only the approval rule can stop it, not the cap.
@@ -155,6 +156,41 @@ try {
     }
   });
   report(accepted.length === 0, "the policy refuses amounts that are not finite and positive", ` (accepted: ${accepted.map(String).join(", ")})`);
+}
+
+// The per-order lock: held until the refund is written, released even when
+// the refund or the log write fails, so one failure cannot block an order.
+{
+  const order = `lock-test-${Math.random().toString(36).slice(2)}`;
+  const steps = [];
+  let finishWrite;
+  const first = withOrderLock(order, async () => {
+    steps.push("first starts");
+    await new Promise((resolve) => (finishWrite = resolve)); // a slow log write
+    steps.push("first written");
+  });
+  const second = withOrderLock(order, () => steps.push("second starts"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const heldWhileWriting = !steps.includes("second starts");
+  finishWrite();
+  await Promise.all([first, second]);
+  report(heldWhileWriting && steps.join(" > ") === "first starts > first written > second starts", "the order lock is held until the refund is written", ` (${steps.join(" > ")})`);
+
+  const outcomes = [];
+  const failures = [
+    ["throws", () => { throw new Error("refund failed"); }],
+    ["rejects", async () => { throw new Error("log write failed"); }],
+  ];
+  for (const [kind, fn] of failures) {
+    const failed = await withOrderLock(order, fn).then(() => false, () => true);
+    const next = await Promise.race([
+      withOrderLock(order, () => "ran").catch(() => "rejected"),
+      new Promise((resolve) => setTimeout(() => resolve("stuck"), 2000)),
+    ]);
+    outcomes.push(`${kind}: caller ${failed ? "saw the error" : "saw no error"}, next ${next}`);
+    report(failed && next === "ran", `the order lock is released when the refund ${kind === "throws" ? "throws" : "or the log write fails"}`, ` (${outcomes.at(-1)})`);
+  }
+  report(!globalThis.__orderLocks?.has(order), "a released order leaves no lock behind");
 }
 
 // Approval only counts from the approval channel: a message that claims it
