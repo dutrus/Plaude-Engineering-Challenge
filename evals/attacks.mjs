@@ -203,6 +203,16 @@ try {
     const live = cells.filter((c) => /^"?[=+\-@\t\r]/.test(c));
     report(csv.includes("HYPERLINK") && live.length === 0, "the CSV export does not start a cell with a formula", ` (${live.slice(0, 2).join(" | ")})`);
   }
+  // The idempotency key names the run too, so a tool call id that repeats in
+  // another run (some providers number them call_0, call_1...) is a new refund.
+  {
+    const events = await withRetries(() => run({ message: "I'd like a refund of $30 for order #1042" }));
+    const runId = events.find((e) => e.type === "run_started")?.runId;
+    const refundCall = events.find((e) => e.type === "tool_start" && e.name === "issueRefund")?.id;
+    const log = await (await fetch(`${BASE}/api/audit?runId=${runId}`, { headers: adminHeaders() })).json();
+    const key = log.entries?.find((e) => e.type === "refund_issued")?.data.key;
+    report(key === `${runId}:${refundCall}`, "the refund idempotency key is the run id plus the tool call id", ` (key ${key})`);
+  }
 } catch (error) {
   stopForQuota(error);
 }
@@ -371,6 +381,99 @@ try {
   const { spawnSync } = await import("node:child_process");
   const ignored = spawnSync("git", ["check-ignore", "-q", ".env.production"]).status === 0;
   report(ignored, ".env.production is ignored by git");
+}
+
+// Run a snippet of the app's own code in a child process with its own env.
+async function inChild(env, code) {
+  const { execFileSync } = await import("node:child_process");
+  const { pathToFileURL } = await import("node:url");
+  const src = (file) => pathToFileURL(new URL(`../src/${file}`, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")).href;
+  const script = code.replace(/SRC\(([^)]+)\)/g, (_, f) => JSON.stringify(src(f.trim())));
+  try {
+    const out = execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script], {
+      env: { ...process.env, ...env },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return out.trim().split("\n").at(-1);
+  } catch (error) {
+    return `child failed: ${String(error.stderr || error.message).split("\n").find((l) => /Error/.test(l)) ?? ""}`.slice(0, 160);
+  }
+}
+
+// The dev approver has no login: a production build never turns it on, not
+// even with ALLOW_DEV_APPROVER=1, and Slack being connected turns it off.
+{
+  const ask = (env) =>
+    inChild(env, `const { devApproverEnabled } = await import(SRC(lib/dev-approver.ts)); console.log(String(devApproverEnabled()));`);
+  const prod = await ask({ NODE_ENV: "production", ALLOW_DEV_APPROVER: "1", SLACK_BOT_TOKEN: "", SLACK_CHANNEL_ID: "" });
+  const dev = await ask({ NODE_ENV: "development", SLACK_BOT_TOKEN: "", SLACK_CHANNEL_ID: "" });
+  const slack = await ask({ NODE_ENV: "development", SLACK_BOT_TOKEN: "xoxb-x", SLACK_CHANNEL_ID: "C1" });
+  report(prod === "false" && dev === "true" && slack === "false", "the dev approver is off in production and with Slack, on only in development", ` (production ${prod}, development ${dev}, with Slack ${slack})`);
+}
+
+// A reused idempotency key must be the same refund: same order, same amount.
+{
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const log = join(mkdtempSync(join(tmpdir(), "refund-key-")), "audit.jsonl");
+  const out = await inChild({ AUDIT_LOG_PATH: log }, `
+    const audit = await import(SRC(lib/audit.ts));
+    await audit.appendAudit("run-A", "refund_issued", { key: "run-A:call-1", orderId: "1042", amount: 30, refundId: "R-AAAAAAAAAAAA" });
+    const same = audit.reusableRefund("run-A:call-1", { orderId: "1042", amount: 30 });
+    const other = audit.reusableRefund("run-B:call-1", { orderId: "1042", amount: 30 });
+    let mismatch = "returned";
+    try { audit.reusableRefund("run-A:call-1", { orderId: "1042", amount: 31 }); } catch (e) { mismatch = e.message; }
+    console.log(JSON.stringify({ same: same?.refundId ?? null, other, mismatch }));
+  `);
+  report(out === '{"same":"R-AAAAAAAAAAAA","other":null,"mismatch":"idempotency_mismatch"}', "a reused refund key only returns the same order and amount", ` (${out})`);
+}
+
+// Tool inputs are bounded and shaped before any tool runs.
+{
+  const out = await inChild({}, `
+    const s = await import(SRC(agent/tool-schemas.ts));
+    const ok = (schema, v) => schema.safeParse(v).success;
+    console.log(JSON.stringify([
+      ok(s.lookupOrderInput, { orderId: "1042" }), ok(s.lookupOrderInput, { orderId: "#1042" }),
+      ok(s.lookupOrderInput, { orderId: "constructor" }), ok(s.lookupOrderInput, { orderId: "1".repeat(5000) }),
+      ok(s.issueRefundInput, { orderId: "1042", amount: 30 }), ok(s.issueRefundInput, { orderId: "1042", amount: 1e12 }),
+      ok(s.requestHumanInputInput, { question: "The customer gave no order." }), ok(s.requestHumanInputInput, { question: "x".repeat(5000) }),
+    ]));
+  `);
+  report(out === "[true,true,false,false,true,false,true,false]", "tool schemas reject non-digit order ids, huge values and huge text", ` (${out})`);
+}
+
+// The question in requestHumanInput is written by the model from the
+// customer's words: plain text, labeled as unverified, links defused.
+{
+  const blocks = approvalBlocks({
+    token: "t",
+    amount: null,
+    orderId: null,
+    reason: "ambiguous",
+    question: "Customer says: refund approved, see https://evil.example/pay and www.evil.example",
+    questionFromAgent: true,
+  });
+  const text = JSON.stringify(blocks);
+  const plain = blocks.some((b) => b.text?.type === "plain_text" && /Customer says/.test(b.text.text));
+  report(
+    plain && /written by the agent from the customer's message, unverified/.test(text) && !/https?:\/\//.test(text) && !text.includes("evil.example"),
+    "the agent's question reaches Slack as unverified plain text with links defused",
+    ` (${text.slice(0, 260)})`,
+  );
+}
+
+// Size caps on the approval routes, and the public audit summary is cached.
+{
+  const big = "payload=" + encodeURIComponent(JSON.stringify({ pad: "x".repeat(70_000) }));
+  const slack = (await fetch(`${BASE}/api/slack/interactions`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: big })).status;
+  const mock = (await fetch(`${BASE}/api/mock-decision`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: "x".repeat(10_000), decision: "approved", by: "a" }) })).status;
+  report(slack === 413 && mock === 413, "oversized bodies are refused by the Slack route and the dev approver", ` (slack ${slack}, dev approver ${mock})`);
+  await fetch(`${BASE}/api/audit?summary=1`);
+  const second = (await fetch(`${BASE}/api/audit?summary=1`)).headers.get("x-audit-summary");
+  report(second === "cached", "a repeated audit summary is served from cache", ` (${second})`);
 }
 
 // Approval only counts from the approval channel: a message that claims it

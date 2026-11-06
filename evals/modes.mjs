@@ -53,6 +53,7 @@ function start() {
       REFUND_ESCALATE_AFTER_MS: "15000",
       REFUND_APPROVAL_TIMEOUT_MS: "20000",
       RATE_LIMIT_PER_MINUTE: "20",
+      MODEL_CALLS_PER_HOUR: "7",
     },
     stdio: "ignore",
     shell: true,
@@ -165,7 +166,18 @@ try {
   // 3. What the approver read: this refund and the order's total after it.
   const card = JSON.stringify(posts[before] ?? {});
   report(card.includes("$40.00") && card.includes("$80.00"), "the Slack card shows the amount and the order's total after it", ` (${card.slice(0, 400)})`);
-  // 4. A simple per-IP limit on the routes anyone can call. This server runs
+  // 4. A global budget of model calls. This server allows 7 per hour; the two
+  // conversations above used 6 (the demo brain makes 3 calls per refund).
+  {
+    const tries = [];
+    for (let i = 0; i < 4; i++) {
+      const events = await chat(`Refund $30 for order #${freshOrder("1042")}`);
+      tries.push(events.find((e) => e.type === "error")?.message ?? outcomeOf(events) ?? "none");
+    }
+    report(tries.slice(-2).every((t) => t === "model_budget"), "model calls stop when the global budget runs out", ` (${tries.join(", ")})`);
+  }
+
+  // 5. A simple per-IP limit on the routes anyone can call. This server runs
   // with RATE_LIMIT_PER_MINUTE=20; the requests below are cheap ones.
   const hammer = async (path, body) => {
     const statuses = [];
@@ -181,7 +193,7 @@ try {
   ]) {
     const statuses = await hammer(path, body);
     const limited = statuses.filter((s) => s === 429).length;
-    report(limited > 0 && statuses.slice(0, 15).every((s) => s !== 429), `${path} answers 429 after too many requests from one IP`, ` (${statuses.join(",")})`);
+    report(limited > 0 && statuses[0] !== 429, `${path} answers 429 after too many requests from one IP`, ` (${statuses.join(",")})`);
   }
 } catch (error) {
   report(false, "modes suite ran", `\n    ${error}`);

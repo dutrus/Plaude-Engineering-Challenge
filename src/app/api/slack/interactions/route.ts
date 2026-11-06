@@ -1,5 +1,6 @@
 import { HookNotFoundError } from "workflow/errors";
 import { approvalHook } from "@/agent/hooks";
+import { readTextCapped } from "@/lib/request-guard";
 import { isAuthorizedApprover, verifySlackSignature } from "@/lib/slack";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +16,10 @@ export const dynamic = "force-dynamic";
  *  4. Answer fast: Slack gives 3 seconds.
  */
 export async function POST(req: Request) {
-  const raw = await req.text();
+  // A button click is a few KB. Anything far bigger is not Slack.
+  const read = await readTextCapped(req, 64 * 1024);
+  if (!read.ok) return read.response;
+  const raw = read.text;
 
   const valid = verifySlackSignature(
     raw,

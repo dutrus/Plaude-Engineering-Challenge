@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { readAudit } from "@/lib/audit";
+import { auditSummary, readAudit } from "@/lib/audit";
 import { verifyChain } from "@/lib/audit-chain";
 
 export const dynamic = "force-dynamic";
@@ -27,15 +27,16 @@ function isAdmin(req: Request): boolean {
 
 export function GET(req: Request) {
   const url = new URL(req.url);
-  const all = readAudit();
-  const check = verifyChain(all);
 
   if (url.searchParams.get("summary")) {
-    return Response.json({ count: all.length, check });
+    const { summary, cached } = auditSummary();
+    return Response.json(summary, { headers: { "x-audit-summary": cached ? "cached" : "fresh" } });
   }
   if (!isAdmin(req)) {
     return Response.json({ error: "admin_token_required" }, { status: 401 });
   }
+  const all = readAudit();
+  const check = verifyChain(all);
 
   const runId = url.searchParams.get("runId");
   const entries = runId ? all.filter((e) => e.runId === runId) : all;

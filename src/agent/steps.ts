@@ -1,11 +1,12 @@
 import { FatalError, getWritable } from "workflow";
-import { localize } from "@/agent/localize";
-import { appendAudit, findRefundByKey, recentRequestsBy, refundedFor, wasRejected } from "@/lib/audit";
+import { type CustomerLanguage, detectLanguage, translateNotice } from "@/agent/localize";
+import { appendAudit, recentRequestsBy, refundedFor, reusableRefund, wasRejected } from "@/lib/audit";
 import type { AgentEvent, ApprovalReason } from "@/lib/events";
 import { withOrderLock } from "@/lib/order-lock";
-import { getOrder } from "@/lib/orders";
+import { getOrder, normalizeOrderId } from "@/lib/orders";
 import { evaluateRefund, isValidAmount, POLICY } from "@/lib/policy";
 import { assessRisk } from "@/lib/risk";
+import { devApproverEnabled } from "@/lib/dev-approver";
 import { testSwitch } from "@/lib/test-switch";
 import {
   closeApprovalMessage,
@@ -45,10 +46,16 @@ export async function closeEvents() {
   await getWritable<AgentEvent>({ namespace: "events" }).close();
 }
 
-/** A fixed notice from our code, in the language the customer wrote in. */
-export async function customerNotice(english: string, customerMessage: string) {
+/** The customer's language. The workflow asks once per run and reuses it. */
+export async function customerLanguage(customerMessage: string): Promise<CustomerLanguage> {
   "use step";
-  return localize(english, customerMessage);
+  return detectLanguage(customerMessage);
+}
+
+/** A fixed notice from our code, in the language the customer wrote in. */
+export async function customerNotice(english: string, language: CustomerLanguage) {
+  "use step";
+  return translateNotice(english, language);
 }
 
 /** Read once per run, so replays see the same timings. Shortened in tests. */
@@ -74,9 +81,11 @@ export async function audit(
 export async function findOrder(orderId: string) {
   "use step";
   const order = getOrder(orderId);
+  // An order that does not exist keeps its normalized id, never the raw text
+  // the model sent, since that id ends up in the audit log.
   return order
     ? { found: true as const, ...order }
-    : { found: false as const, id: orderId };
+    : { found: false as const, id: normalizeOrderId(orderId) ?? "invalid" };
 }
 
 /** Splitting a big refund into small ones must not dodge the approval. */
@@ -131,8 +140,15 @@ export async function createRefund(input: {
 > {
   "use step";
   return withOrderLock(input.orderId, async () => {
-    const done = findRefundByKey(input.key);
-    if (done) return { ok: true as const, refundId: String(done.data.refundId), replayed: true };
+    // The key is "<run id>:<tool call id>". A key seen before must be the
+    // same refund (same order, same amount); anything else stops here.
+    let done: { refundId: string } | null;
+    try {
+      done = reusableRefund(input.key, { orderId: input.orderId, amount: input.amount });
+    } catch {
+      throw new FatalError("idempotency_mismatch");
+    }
+    if (done) return { ok: true as const, refundId: done.refundId, replayed: true };
 
     if (!isValidAmount(input.amount)) throw new FatalError("invalid_amount");
     const order = getOrder(input.orderId);
@@ -168,12 +184,12 @@ export async function createRefund(input: {
 
 /**
  * The random part of an approval token, and whether the screen may see the
- * token. With Slack connected only Slack gets it, so a customer who watches
- * their own run cannot approve it.
+ * token: only while the dev approver is on (development, no Slack). Otherwise
+ * only Slack gets it, so a customer who watches their own run cannot approve it.
  */
 export async function approvalTicket() {
   "use step";
-  return { secret: crypto.randomUUID(), tokenOnScreen: !slackConfigured() };
+  return { secret: crypto.randomUUID(), tokenOnScreen: devApproverEnabled() };
 }
 
 export async function askInSlack(input: {
@@ -183,6 +199,7 @@ export async function askInSlack(input: {
   orderId: string | null;
   reason: ApprovalReason;
   question?: string;
+  questionFromAgent?: boolean;
   step?: number;
   of?: number;
   escalated?: boolean;

@@ -1,6 +1,7 @@
 import { HookNotFoundError } from "workflow/errors";
 import { approvalHook } from "@/agent/hooks";
-import { slackConfigured } from "@/lib/slack";
+import { devApproverEnabled } from "@/lib/dev-approver";
+import { readJsonCapped } from "@/lib/request-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -8,20 +9,19 @@ export const dynamic = "force-dynamic";
  * Dev approver: the Approve / Reject buttons in the app's simulated Slack
  * card. It resumes the same hook the real Slack route resumes.
  *
- * It has no login: whoever knows a token could approve. So it is off when
- * Slack is connected (Slack is then the only way to approve, and the token
- * never reaches the screen), and off in production unless ALLOW_DEV_APPROVER=1.
+ * It has no login: whoever knows a token could approve. So it only works in
+ * local development without Slack (devApproverEnabled): never in a production
+ * build, and never once Slack is connected. The same switch decides whether
+ * the token is sent to the screen at all.
  */
 export async function POST(req: Request) {
-  if (
-    slackConfigured() ||
-    (process.env.NODE_ENV === "production" &&
-      process.env.ALLOW_DEV_APPROVER !== "1")
-  ) {
+  if (!devApproverEnabled()) {
     return Response.json({ ok: false, error: "disabled" }, { status: 403 });
   }
 
-  const body = (await req.json().catch(() => null)) as {
+  const read = await readJsonCapped(req, 2 * 1024);
+  if (!read.ok) return read.response;
+  const body = read.body as {
     token?: unknown;
     decision?: unknown;
     by?: unknown;

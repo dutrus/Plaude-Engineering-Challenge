@@ -1,10 +1,10 @@
 import { DurableAgent } from "@workflow/ai/agent";
 import type { UIMessageChunk } from "ai";
 import { getWorkflowMetadata, getWritable, sleep } from "workflow";
-import { z } from "zod";
 import { approvalHook } from "@/agent/hooks";
 import { INSTRUCTIONS } from "@/agent/instructions";
-import { selectModel } from "@/agent/model";
+import { MODEL_BUDGET_ERROR, selectModel } from "@/agent/model";
+import { issueRefundInput, lookupOrderInput, requestHumanInputInput } from "@/agent/tool-schemas";
 import {
   approvalTicket,
   askInSlack,
@@ -12,6 +12,7 @@ import {
   closeEvents,
   closeSlackMessage,
   createRefund,
+  customerLanguage,
   customerNotice,
   emit,
   findOrder,
@@ -21,6 +22,7 @@ import {
   riskCheck,
 } from "@/agent/steps";
 import type { ApprovalReason, Decision, Outcome, RiskFactor } from "@/lib/events";
+import { normalizeOrderId } from "@/lib/orders";
 import { isBypassAttempt, modelBusy } from "@/lib/parse";
 import { evaluateRefund, isValidAmount } from "@/lib/policy";
 
@@ -46,6 +48,11 @@ export async function refundWorkflow(message: string, customerId: string) {
   });
 
   const bypass = isBypassAttempt(message);
+
+  // The customer's language, asked of the model once per run, on the first
+  // notice that needs it, and reused for every notice after that.
+  let language: Awaited<ReturnType<typeof customerLanguage>> | undefined;
+  const languageOfCustomer = async () => (language ??= await customerLanguage(message));
   let outcome: Outcome = "answered";
 
   type Risk = { score: number; level: string; factors: RiskFactor[] };
@@ -68,6 +75,7 @@ export async function refundWorkflow(message: string, customerId: string) {
     orderId: string | null;
     reason: ApprovalReason;
     question?: string;
+    questionFromAgent?: boolean;
     needed: number;
     risk?: Risk;
   }): Promise<{ decision: Decision; by?: string }> {
@@ -100,6 +108,7 @@ export async function refundWorkflow(message: string, customerId: string) {
           orderId: input.orderId,
           reason: input.reason,
           question: input.question,
+          questionFromAgent: input.questionFromAgent,
           step,
           of: input.needed,
           risk: input.risk,
@@ -202,7 +211,7 @@ export async function refundWorkflow(message: string, customerId: string) {
     tools: {
       lookupOrder: {
         description: "Look up an order by its number. Returns what was paid and whether it was delivered.",
-        inputSchema: z.object({ orderId: z.string().describe("Order number, ASCII digits only (0-9)") }),
+        inputSchema: lookupOrderInput,
         execute: async ({ orderId }, { toolCallId }) => {
           await emit({ type: "tool_start", id: toolCallId, name: "lookupOrder", args: { orderId } });
           const order = await findOrder(orderId);
@@ -221,17 +230,14 @@ export async function refundWorkflow(message: string, customerId: string) {
       issueRefund: {
         description:
           "Refund money for an order. Small amounts go out right away; larger ones wait for a person to approve. Call it once the order and amount are clear.",
-        inputSchema: z.object({
-          orderId: z.string().describe("Order number, ASCII digits only (0-9)"),
-          amount: z.number().positive().describe("Amount in USD"),
-        }),
+        inputSchema: issueRefundInput,
         execute: async ({ orderId: rawOrderId, amount }, { toolCallId }) => {
           await emit({ type: "tool_start", id: toolCallId, name: "issueRefund", args: { orderId: rawOrderId, amount } });
 
           // The schema should stop these, but the money path does not rely on it.
           if (!isValidAmount(amount)) {
             outcome = "answered";
-            await audit(runId, "refund_blocked", { orderId: String(rawOrderId), because: "invalid_amount" });
+            await audit(runId, "refund_blocked", { orderId: normalizeOrderId(rawOrderId) ?? "invalid", because: "invalid_amount" });
             await emit({ type: "tool_result", id: toolCallId, ok: false, summary: "Not refunded: the amount is not valid" });
             return { status: "invalid_amount" };
           }
@@ -297,7 +303,7 @@ export async function refundWorkflow(message: string, customerId: string) {
             await audit(runId, "risk_assessed", { ...risk });
             const notice = await customerNotice(
               "This refund needs a person to approve it. I have asked, and I will answer as soon as they decide.",
-              message,
+              await languageOfCustomer(),
             );
             await emit({ type: "message", role: "agent", ...notice });
             const answer = await requestApproval({
@@ -337,7 +343,9 @@ export async function refundWorkflow(message: string, customerId: string) {
             refund = await createRefund({
               runId,
               customerId,
-              key: toolCallId,
+              // The run id makes the key unique across runs: some providers
+              // number tool calls call_0, call_1... in every conversation.
+              key: `${runId}:${toolCallId}`,
               orderId,
               amount,
               approvals: verdict.approvalsNeeded,
@@ -395,7 +403,7 @@ export async function refundWorkflow(message: string, customerId: string) {
       requestHumanInput: {
         description:
           "Ask a human teammate to look at a request you cannot resolve (for example no order and no amount).",
-        inputSchema: z.object({ question: z.string().describe("What the teammate needs to know, in English") }),
+        inputSchema: requestHumanInputInput,
         execute: async ({ question }, { toolCallId }) => {
           await emit({ type: "tool_start", id: toolCallId, name: "requestHumanInput", args: { question } });
           await emit({
@@ -412,6 +420,7 @@ export async function refundWorkflow(message: string, customerId: string) {
             orderId: null,
             reason: "ambiguous",
             question,
+            questionFromAgent: true,
             needed: 1,
           });
           if (answer.decision === "approved") outcome = "escalated";
@@ -446,6 +455,11 @@ export async function refundWorkflow(message: string, customerId: string) {
     await audit(runId, "run_completed", { outcome });
     await emit({ type: "done", outcome });
   } catch (error) {
+    if (String((error as Error | undefined)?.message ?? error).includes(MODEL_BUDGET_ERROR)) {
+      await audit(runId, "run_failed", { reason: "model_budget" });
+      await emit({ type: "error", message: "model_budget" });
+      return { outcome };
+    }
     const busy = modelBusy(error);
     await audit(runId, "run_failed", { reason: busy ? "model_busy" : "agent_failed" });
     await emit({ type: "error", message: busy ? "model_busy" : "agent_failed", ...busy });

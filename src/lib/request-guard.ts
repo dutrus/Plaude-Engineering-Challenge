@@ -54,12 +54,26 @@ export async function readJsonCapped(
   req: Request,
   maxBytes: number,
 ): Promise<{ ok: true; body: unknown } | { ok: false; response: Response }> {
+  const read = await readTextCapped(req, maxBytes);
+  if (!read.ok) return read;
+  try {
+    return { ok: true, body: JSON.parse(read.text) };
+  } catch {
+    return { ok: true, body: null };
+  }
+}
+
+/** The raw body as text, at most maxBytes (Slack signs the raw body). */
+export async function readTextCapped(
+  req: Request,
+  maxBytes: number,
+): Promise<{ ok: true; text: string } | { ok: false; response: Response }> {
   const tooLarge = () => ({
     ok: false as const,
     response: Response.json({ error: "body_too_large" }, { status: 413 }),
   });
   if (Number(req.headers.get("content-length")) > maxBytes) return tooLarge();
-  if (!req.body) return { ok: true, body: null };
+  if (!req.body) return { ok: true, text: "" };
 
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -80,9 +94,5 @@ export async function readJsonCapped(
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  try {
-    return { ok: true, body: JSON.parse(new TextDecoder().decode(bytes)) };
-  } catch {
-    return { ok: true, body: null };
-  }
+  return { ok: true, text: new TextDecoder().decode(bytes) };
 }

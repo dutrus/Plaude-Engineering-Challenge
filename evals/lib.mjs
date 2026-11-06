@@ -180,7 +180,7 @@ export async function run({ message, decide, customerId, whileWaiting }) {
             });
         if (!r.ok) {
           throw new Error(
-            `${next.slack ? "the Slack route" : "dev approver"} answered ${r.status}. In a production build start the app with ALLOW_DEV_APPROVER=1.`,
+            `${next.slack ? "the Slack route" : "dev approver"} answered ${r.status}. The dev approver only works with next dev and no Slack; against Slack or a production build, answer with signed Slack clicks.`,
           );
         }
       }

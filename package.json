@@ -32,5 +32,13 @@
     "@types/react-dom": "^19.3.0",
     "typescript": "^7.0.2"
   },
+  "overrides": {
+    "@workflow/world-local": {
+      "undici": "7.30.2"
+    },
+    "@workflow/world-vercel": {
+      "undici": "7.30.2"
+    }
+  },
   "private": true
 }

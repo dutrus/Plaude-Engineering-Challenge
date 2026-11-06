@@ -47,7 +47,7 @@ export RATE_LIMIT_PER_MINUTE=100000
 # quota, and off any real Slack workspace (no bot token: approvals stay in the app).
 start_demo_app() {
   AI_GATEWAY_API_KEY="" ANTHROPIC_API_KEY="" OPENROUTER_API_KEY="" GOOGLE_GENERATIVE_AI_API_KEY="" \
-    SLACK_BOT_TOKEN="" SLACK_CHANNEL_ID="" SLACK_API_URL="" \
+    SLACK_BOT_TOKEN="" SLACK_CHANNEL_ID="" SLACK_API_URL="" MODEL_CALLS_PER_HOUR=1000000 \
     SLACK_SIGNING_SECRET="$EVAL_SLACK_SECRET" SLACK_APPROVER_IDS="$EVAL_SLACK_APPROVERS" \
     AUDIT_LOG_PATH="$(native_path "$1/audit.jsonl")" npx next dev -p "$PORT" > "$1/dev.log" 2>&1 &
 }

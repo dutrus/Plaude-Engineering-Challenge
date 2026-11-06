@@ -61,6 +61,19 @@ const RISK_LABEL: Record<string, (n?: number) => string> = {
   high_amount: () => "very high amount",
 };
 
+/**
+ * Links in text nobody verified are defused before an approver sees them:
+ * "https://evil.example/pay" becomes "hxxps[://]evil[.]example/pay", and a
+ * bare "www.evil.example" or "evil.example" loses its dots the same way.
+ */
+export function defuseLinks(text: string): string {
+  return text
+    .replace(/\b(?:https?|ftp):\/\/[^\s<>]+/gi, (url) =>
+      url.replace(/^http/i, "hxxp").replace(/^ftp/i, "fxp").replace("://", "[://]").replace(/\./g, "[.]"),
+    )
+    .replace(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi, (host) => host.replace(/\./g, "[.]"));
+}
+
 export function approvalBlocks(input: {
   token: string;
   amount: number | null;
@@ -69,6 +82,8 @@ export function approvalBlocks(input: {
   orderId: string | null;
   reason: "over_limit" | "ambiguous" | "previously_rejected";
   question?: string;
+  /** The question was written by the model from the customer's words. */
+  questionFromAgent?: boolean;
   step?: number;
   of?: number;
   escalated?: boolean;
@@ -107,7 +122,19 @@ export function approvalBlocks(input: {
       },
     });
   }
-  if (input.question) {
+  if (input.question && input.questionFromAgent) {
+    // Plain text: Slack formats nothing in it, no mentions, no links, no bold.
+    blocks.push(
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: "*Why* _(written by the agent from the customer's message, unverified)_" },
+      },
+      {
+        type: "section",
+        text: { type: "plain_text", text: defuseLinks(input.question).slice(0, 500), emoji: false },
+      },
+    );
+  } else if (input.question) {
     blocks.push({
       type: "section",
       text: { type: "mrkdwn", text: `*Why*\n${slackText(input.question)}` },

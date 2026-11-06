@@ -1,6 +1,6 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { makeEntry, type AuditEntry } from "./audit-chain";
+import { makeEntry, verifyChain, type AuditEntry, type ChainCheck } from "./audit-chain.ts";
 
 /**
  * Disk side of the audit log: one JSON object per line, append only.
@@ -14,7 +14,10 @@ import { makeEntry, type AuditEntry } from "./audit-chain";
 const logPath = () =>
   process.env.AUDIT_LOG_PATH ?? join(process.cwd(), ".data", "audit.jsonl");
 
-const g = globalThis as unknown as { __auditQueue?: Promise<unknown> };
+const g = globalThis as unknown as {
+  __auditQueue?: Promise<unknown>;
+  __auditSummary?: { stamp: string; summary: { count: number; check: ChainCheck } };
+};
 
 export function readAudit(): AuditEntry[] {
   const file = logPath();
@@ -55,6 +58,38 @@ export function recentRequestsBy(customerId: string, withinMs: number): number {
 
 export function findRefundByKey(key: string): AuditEntry | undefined {
   return readAudit().find((e) => e.type === "refund_issued" && e.data.key === key);
+}
+
+/**
+ * The refund already issued under this idempotency key, or null. A retried
+ * step gets the same refund back, but only if it asks for the same order and
+ * amount: anything else is a different refund wearing a reused key, and it
+ * throws instead of paying or pretending to.
+ */
+export function reusableRefund(
+  key: string,
+  input: { orderId: string; amount: number },
+): { refundId: string } | null {
+  const done = findRefundByKey(key);
+  if (!done) return null;
+  if (done.data.orderId !== input.orderId || done.data.amount !== input.amount) {
+    throw new Error("idempotency_mismatch");
+  }
+  return { refundId: String(done.data.refundId) };
+}
+
+/**
+ * Count and chain check, for the public summary. Recomputed only when the
+ * file changes (size or modification time), so polling it costs a stat call.
+ */
+export function auditSummary(): { summary: { count: number; check: ChainCheck }; cached: boolean } {
+  const file = logPath();
+  const stamp = existsSync(file) ? `${file}:${statSync(file).size}:${statSync(file).mtimeMs}` : `${file}:none`;
+  if (g.__auditSummary?.stamp === stamp) return { summary: g.__auditSummary.summary, cached: true };
+  const entries = readAudit();
+  const summary = { count: entries.length, check: verifyChain(entries) };
+  g.__auditSummary = { stamp, summary };
+  return { summary, cached: false };
 }
 
 /** True if a person ever rejected a refund for this order. */
