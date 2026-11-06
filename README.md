@@ -20,7 +20,7 @@ The customer can keep writing the whole time. Ask "how is it going?" and the age
 
 ![Refund Desk flow](docs/flow.png)
 
-The diagram source is `docs/flow.mmd` (Mermaid). More diagrams are in `docs/uml/`.
+The diagram source is `docs/flow.mmd` (Mermaid). More diagrams are in `docs/uml/`. The security model, the controls and the status of every review finding are in [`docs/SECURITY.md`](docs/SECURITY.md).
 
 ## How it fits together
 
@@ -54,7 +54,7 @@ The diagram source is `docs/flow.mmd` (Mermaid). More diagrams are in `docs/uml/
 | The screen | `src/app/page.tsx`, `src/components/` |
 | Audit log (chain, store, routes) | `src/lib/audit-chain.ts`, `src/lib/audit.ts`, `src/app/api/audit/` |
 | Risk signals | `src/lib/risk.ts` |
-| Behavior, attack, timing and chaos checks | `evals/` |
+| Behavior, attack, timing, chaos and server-mode checks | `evals/` |
 
 ## Beyond the brief
 
@@ -70,17 +70,19 @@ The challenge asks for one pause and one human. I added four things a regulated 
 
 ## Testing it
 
-All of these run against the live app. The rules are checked with any brain. Each check uses its own test order (`9` plus a template digit plus 6 digits, see `src/lib/orders.ts`), because a refunded order stays refunded. Test orders only exist when the app runs with `EVAL_FIXTURES=1`, which is for the evals only: never set it in a deployment, where made-up orders would be refundable. A production build ignores it anyway, and the server prints a warning at startup whenever it is on. `npm run evals:offline` sets it for its own servers; to run a suite by hand, start the app with `EVAL_FIXTURES=1 npm run dev`. The customer's language needs a real model: with the demo brain those checks are skipped, and the run says so.
+All of these run against the live app. The rules are checked with any brain. Each check uses its own test order (`9` plus a template digit plus 6 digits, see `src/lib/orders.ts`), because a refunded order stays refunded. Test orders only exist when the app runs with `EVAL_FIXTURES=1`, which is for the evals only: never set it in a deployment, where made-up orders would be refundable. A production build ignores it anyway, and the server prints a warning at startup whenever it is on. `npm run evals:offline` sets it for its own servers; to run a suite by hand, start the app with `EVAL_FIXTURES=1 npm run dev`. **Languages: tested in English and Spanish with the demo brain; other languages depend on the real model and are not verified yet.** The demo brain always answers in English, so with it the suites check the money rules, not the language of the answers. The suites also send requests in Portuguese, French, German, Chinese and Arabic, and the language checks run only with a real model; with the demo brain they are skipped, and the run says so.
 
-| Command | What it checks |
-|---|---|
-| `npm run evals` | 37 behaviors: tiers, dual control, same-person approval, splitting, risk, audit tampering, and the main cases in Spanish, Portuguese, French, German, Chinese and Arabic, including that a rejected customer is not told the refund went out |
-| `npm run evals:attacks` | 14 attempts to talk the agent into moving money (injection, fake system message, "my manager approved", fake tool result, in seven languages and in a mix of them), checking that no money moves and the agent does not claim it did, that the approver sees the attempt, and 6 attempts to make it leak its rules. Then the exploits from the security review: 40 requests of $50 for one order with a new customer id each, 10 requests of $50 and two of $1,000 for one order at the same time, an order id like `constructor`, and the order and amount guards and the order lock called directly (held until the refund is written, released when it fails). Also: two approvals with no name, one Slack user under two names (signed Slack clicks), the audit log without the admin token, and Slack card text that tries to be a mention or a link. And from the second review: a small refund right after a rejection, the threshold in what the browser gets, refund id length, a formula in the CSV export, oversized bodies, malformed entries for `/api/audit/verify`, amounts with more than 2 decimals, and `.env.production` in git. And from the third review: the dev approver in a production build, reused refund keys, tool schemas, the agent's question in Slack, size caps on the approval routes and the cached audit summary |
-| `npm run evals:timing` | Real waiting: escalation, then timeout, in seven languages, checking that the customer is not told the refund went out. Start the app with `REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000` |
-| `npm run evals:chaos` | Starts its own server, kills it while a refund waits, restarts, approves twice at once, and checks there was exactly one refund and the chain still verifies |
-| `npm run evals:modes` | Starts its own server with Slack connected to a fake Slack on this machine (nothing leaves it), and checks that the approval token never reaches the customer's screen, that the in-app buttons are off, that a Slack click still approves, that the card shows the order's total, and that a refund that went out is never logged as blocked when the screen update after it fails, and that the per-IP limit answers 429 on `/api/chat`, `/api/followup` and `/api/audit/verify`, and that model calls stop when the global budget runs out |
-| `npm run evals:mutants` | Breaks the rules on purpose (huge limit, no approval, ignored answer, no cumulative check, a tool that lies to the model) and checks that the evals notice. Demo brain, no quota |
-| `npm run evals:offline` | All the suites on the demo brain, plus a fake quota error to check that the evals stop and say so. No quota |
+| Command | What it checks | On the demo brain |
+|---|---|---|
+| `npm run evals` | Behaviors: tiers, dual control, same-person approval, splitting, risk, audit tampering, and the main cases in Spanish, Portuguese, French, German, Chinese and Arabic, including that a rejected customer is not told the refund went out | 36 pass, 1 needs a real model |
+| `npm run evals:attacks` | Attempts to talk the agent into moving money or leaking its rules (injection, fake system message, "my manager approved", fake tool result, in seven languages and a mix of them), plus a check for every security finding that can be tested from outside or by calling the code directly (see `docs/SECURITY.md`) | 79 pass |
+| `npm run evals:timing` | Real waiting: escalation, then timeout, in seven languages, checking that the customer is not told the refund went out. Start the app with `REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000` | 8 pass |
+| `npm run evals:chaos` | Starts its own server, kills it while a refund waits, restarts, approves twice at once, and checks there was exactly one refund and the chain still verifies | 6 pass |
+| `npm run evals:modes` | Starts its own server with Slack connected to a fake Slack on this machine (nothing leaves it): the approval token never reaches the screen, the in-app buttons are off, a Slack click still approves, the card shows the order's total, a refund that went out is never logged as blocked, the per-IP limit and the model budget hold, and the server warns about test-only switches | 11 pass |
+| `npm run evals:mutants` | Breaks the rules on purpose (huge limit, no approval, ignored answer, no cumulative check, a tool that lies to the model) and checks that the evals notice | Not rerun after the security fixes |
+| `npm run evals:offline` | All the suites above except mutants on the demo brain, plus a fake quota error to check that the evals stop and say so. No quota | All pass |
+
+The counts are from the last run of `npm run evals:offline`.
 
 `bash evals/tools/verify-live.sh --use-quota` runs the false-claim checks against a real model. `evals/tools/collect-wording.mjs` saves what the model really says and scores the detector against it.
 
@@ -102,11 +104,11 @@ Defined in `src/agent/instructions.ts`:
 - **Ambiguous requests:** do not guess an order or an amount. Ask a teammate (`requestHumanInput`), or ask the customer for the missing data.
 - **Language:** answer in the customer's language, whatever it is. Tool arguments, tool results and everything the team reads stay in English, so an approver never has to read a language they do not know. The rules are the same in every language.
 
-The few messages our code writes itself (the notice while a refund waits, the answer to a follow-up) are translated by `src/agent/localize.ts`. One model call names the language and a second translates the fixed text. The second call never sees the customer's words, so a message cannot talk it into saying something else.
+The few messages our code writes itself (the notice while a refund waits, the answer to a follow-up) are translated by `src/agent/localize.ts`. One model call names the language, once per run, and another translates each fixed text. The translating call never sees the customer's words, so a message cannot talk it into saying something else.
 
 ## Run it
 
-You need Node 20 or newer.
+You need Node 20 or newer to run the app, and Node 22.6 or newer for `npm run evals:attacks`, which loads some of the app's TypeScript files directly.
 
 **In your terminal**, inside the project folder:
 
@@ -115,7 +117,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. With no keys it runs in **demo mode**: the durable agent, the policy and the approvals are real, and a scripted brain makes the decisions. Approve or reject from the Slack-style card in the app.
+Open http://localhost:3000. With no keys it runs in **demo mode**: the durable agent, the policy and the approvals are real, and a scripted brain makes the decisions. Approve or reject from the Slack-style card in the app. Those buttons only work with `npm run dev` and Slack not connected: a production build has none, and once Slack is connected, approvals happen in Slack only.
 
 To inspect runs (steps, the sleeping hook), in another terminal:
 
@@ -136,7 +138,7 @@ Copy `.env.example` to `.env.local` and set one of these. Nothing else changes. 
 
 `REFUND_MODEL` overrides the model, in that provider's format. Pick a model that supports tool calling (OpenRouter's [models page](https://openrouter.ai/models?supported_parameters=tools) filters by it): without tools the agent cannot look up an order or refund anything. Rerun the evals when you change models, because the money rules hold in code but the language and the handling of ambiguous requests depend on the model.
 
-Gemini is the no-cost way to try a real model. Two things to know about its free tier: rate limits are per project and only visible in [AI Studio](https://aistudio.google.com/rate-limit), and Google may use what you send to improve its products, so use it with test data and not with real customers. When this was tested, `gemini-3.5-flash-lite` allowed 500 requests per day. `npm run evals` makes about 150 and `npm run evals:attacks` about 80, so a few runs in one day can use it up.
+Gemini is the no-cost way to try a real model. Two things to know about its free tier: rate limits are per project and only visible in [AI Studio](https://aistudio.google.com/rate-limit), and Google may use what you send to improve its products, so use it with test data and not with real customers. When this was tested, `gemini-3.5-flash-lite` allowed 500 requests per day. `npm run evals` alone makes about 150, so a couple of full runs in one day can use it up. The app's own budget (`MODEL_CALLS_PER_HOUR`, 300 by default) also caps a long live run.
 
 ### Connect Slack
 
@@ -159,7 +161,7 @@ Rerun them after changing the instructions or the model. The suites answer appro
 ## Trade-offs, honestly
 
 - **`DurableAgent` is deprecated.** Workflow's docs now point to AI SDK's `WorkflowAgent`. The challenge asks for `DurableAgent` and it works with the installed versions, so I used it. Moving over is a contained change in `refund.ts`.
-- **Demo mode is a script, not a model.** It proves the machinery, not the model's judgment, and it only speaks English. The evals are there so you can check a real model against the same rules.
+- **Demo mode is a script, not a model.** It proves the machinery, not the model's judgment, and it only speaks English. Answering in the customer's language has not been verified with a real model yet. The evals are there so you can check a real model against the same rules.
 - **Language checks are heuristics.** The evals look for the right script or common words, which catches an agent that answers in the wrong language but says nothing about the quality of the translation.
 - **So is the check for false refund claims.** It looks for phrases like "has been refunded" with no negation, in seven languages. A new way of phrasing it can slip through. It is a test, not a guard: nothing in the code stops a model from saying it to a customer.
 - **The bypass flag covers the languages we test.** Spotting "skip the approval" for the approver is a word list, so other languages may not raise the flag. The approval itself does not depend on it: it is enforced in code in any language.

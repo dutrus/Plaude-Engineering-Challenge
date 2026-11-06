@@ -1,0 +1,90 @@
+# Security
+
+Refund Desk moves money on behalf of an AI agent, so the design starts from one question: what does it take to get a refund out without a valid human approval, or to hide that it happened? This page sums up the threat model, the controls in the code, and what two security reviews found and where each finding stands.
+
+Nothing here describes how to exploit anything. Each finding is described as the weakness it was, and the fix or the limit that remains.
+
+## Threat model
+
+- **Who we defend against.** A customer who uses the chat, possibly with a script, possibly writing in any language. Anyone on the internet who can reach the public routes. A model that gets talked into something by the customer's words.
+- **What we protect.** That money only moves within the policy, with the approvals the policy asks for, from people who are allowed to give them. That the audit log tells the truth about what happened. Customer messages and approver names in the log. The provider quota and the Slack bot token.
+- **What we trust.** The server, its environment variables and its file system. Slack's signature on interaction requests. The approver allowlist in `SLACK_APPROVER_IDS`.
+- **Out of scope for this demo.** Customer authentication and order ownership (orders are fake), a hardened production deployment, and an attacker who can already write to the server's disk or environment.
+
+## Controls
+
+| Control | Where |
+|---|---|
+| The money rule lives in code, not in the prompt: limits, dual control, and "needs a person after a rejection" | `src/lib/policy.ts`, enforced in `issueRefund` and again in `createRefund` |
+| What an order already got is counted per order, whoever asked, and never above what was paid | `src/lib/audit.ts`, `src/agent/steps.ts` |
+| One refund at a time per order; the policy runs again on the current total right before paying | `src/lib/order-lock.ts`, `createRefund` |
+| Order ids are normalized and validated; amounts must be finite, positive and in cents | `src/lib/orders.ts`, `src/lib/policy.ts`, `src/agent/tool-schemas.ts` |
+| Tool inputs are bounded by schemas before any tool runs | `src/agent/tool-schemas.ts` |
+| Each refund has an idempotency key made of the run id and the tool call id; a reused key must match the same order and amount | `src/lib/audit.ts`, `createRefund` |
+| Slack clicks: signature on the raw body, 5-minute window, constant-time comparison, approver allowlist, 64 KB cap | `src/app/api/slack/interactions/route.ts`, `src/lib/slack.ts` |
+| Dual control compares the Slack user id, never the display name | `src/workflows/refund.ts`, `src/agent/hooks.ts` |
+| Approval tokens have a random part and never reach the customer's screen unless the dev approver is on | `approvalTicket` in `src/agent/steps.ts` |
+| The dev approver (in-app buttons, no login) only exists in `next dev` without Slack; a production build never turns it on | `src/lib/dev-approver.ts` |
+| Text written from the customer's words reaches Slack escaped, or as plain text marked unverified with links defused | `src/lib/slack.ts` |
+| The audit log is a hash chain; reading it needs the admin token; the public summary has only the count and the check; CSV cells cannot start a formula | `src/lib/audit-chain.ts`, `src/app/api/audit/` |
+| Body size caps and a per-IP limit on the public routes | `src/lib/request-guard.ts` |
+| A global budget of model calls per hour | `src/agent/model.ts` |
+| Test-only switches (test orders, fake Slack, injected failure) are ignored in a production build, and the server warns when any is on | `src/lib/test-switch.ts`, `src/instrumentation.ts` |
+
+Every control above has a check in the evals (`evals/attacks.mjs`, `evals/modes.mjs` and the others), written to fail before its fix and pass after it, and all of them run on the demo brain with `npm run evals:offline`.
+
+## Findings
+
+Commits: `44f4072` per-order counting and input validation, `51dce47` per-order lock, `6f164e6` lock tests, `aa9a674` approvals, audit access and Slack text, `9fdf1da` test-only switches, `14a00c6` rejections, request limits and CSV, `d3f2f40` second-review fixes, `af9d68f` test orders behind `EVAL_FIXTURES`.
+
+"Known limit" means it is not fixed and is listed in the README under "Trade-offs, honestly".
+
+### First review
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| R1-C1 | Critical | The cumulative check counted per customer id, which the browser sends, so a new id restarted the count | Fixed in `44f4072` (counted per order). Orders have no owner: known limit |
+| R1-A1 | High | The approval token reached the customer's screen and the in-app approver had no login | Fixed in `aa9a674` and `d3f2f40`. The dev approver still has no login, in development only: known limit |
+| R1-A2 | High | Requests for one order at the same time read the same history, and approvals were not re-checked against the current total | Fixed in `51dce47`, tested in `6f164e6`. The lock is per process: known limit with several instances |
+| R1-A3 | High | Order lookup accepted names inherited from Object and several spellings of one order | Fixed in `44f4072` |
+| R1-A4 | High | The audit log, with customer messages and approver names, was public | Fixed in `aa9a674`. One shared admin token: known limit |
+| R1-M1 | Medium | A rejection had no effect on later, smaller requests for the same order | Fixed in `14a00c6` |
+| R1-M2 | Medium | Dual control compared display names | Fixed in `aa9a674` |
+| R1-M3 | Medium | Customer-influenced text reached Slack unescaped | Fixed in `aa9a674`, plain text in `d3f2f40` |
+| R1-M4 | Medium | `/api/audit/verify` crashed on malformed entries, only checks a list against itself, and does not notice a cut-off tail | Shape check fixed in `14a00c6`. Self-consistency only: known limit |
+| R1-M5 | Medium | The log records data nobody verified (customer id, approver name) | Approver name fixed in `aa9a674`. Customer id from the browser: known limit |
+| R1-M6 | Medium | The policy failed open on amounts that are not finite positive numbers | Fixed in `44f4072` |
+| R1-M7 | Medium | No body size cap or rate limit on the public routes | Fixed in `14a00c6`. Counts in memory, IP from a header: known limit |
+| R1-M8a | Medium | The approver saw this refund's amount, not the order's total | Fixed in `aa9a674` |
+| R1-M8b | Medium | The limits are read from the audit log, so deleting it resets them | Known limit |
+| R1-B1 | Low | A refund that went out could be logged as blocked if a later step failed | Fixed in `aa9a674` |
+| R1-B2 | Low | CSV export cells could start a spreadsheet formula | Fixed in `14a00c6` |
+| R1-B3 | Low | Amounts with fractions of a cent were accepted | Fixed in `14a00c6` |
+| R1-B4 | Low | The policy threshold was sent to the browser | Fixed in `14a00c6` |
+| R1-B5 | Low | Refund ids had 4 hex characters and the idempotency key ignored the run | Fixed in `14a00c6` (id) and `d3f2f40` (key) |
+| R1-B6 | Low | Nothing in code stops a model from telling a customer something false | Known limit (the evals check it, they do not prevent it) |
+| R1-B7a | Low | `.env.production` was not ignored by git | Fixed in `14a00c6` |
+| R1-B7b | Low | A failed run keeps no error detail | Known limit |
+| R1-B7c | Low | One broken log line stops every read (fails closed) | Known limit |
+| R1-B7d | Low | The Slack route does not check the workspace id | Known limit |
+| R1-H | Not reviewed | Workflow's generated routes were outside the review | Known limit, see R2-M2 |
+| R1-T | Low | Test-only switches (fake Slack, injected failure, test orders) worked in a production build | Fixed in `9fdf1da` and `af9d68f` |
+
+### Second review
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| R2-A1, R2-B4 | High | The dev approver could be turned on in a production build, and the route and the token on screen were decided separately | Fixed in `d3f2f40` |
+| R2-M1 | Medium | The idempotency key was the tool call id alone, which some providers repeat across conversations | Fixed in `d3f2f40` |
+| R2-M2 | Medium | In development, Workflow's own routes answer without authentication if the dev server is exposed | Known limit: a tunnel must only reach `/api/slack/interactions` |
+| R2-M3 | Medium | No global budget of model calls, and the language was detected again for every notice | Fixed in `d3f2f40`. Budget in memory: known limit |
+| R2-M4 | Medium | The agent's question went to Slack as formatted text | Fixed in `d3f2f40` |
+| R2-B1 | Low | The demo screen shows the approver's view (risk signals, approval card) to the customer | Known limit: demo layout |
+| R2-B2 | Low | No size cap on the Slack route and the dev approver; the public summary was recomputed on every request | Fixed in `d3f2f40` |
+| R2-B3 | Low | Tool schemas were unbounded, and an unknown order's raw text reached the log | Fixed in `d3f2f40` |
+| R2-B5 | Low | A vulnerable `undici` inside Workflow's packages | Fixed in `d3f2f40` (scoped override to 7.30.2) |
+| R2-Z | Low | `zod` below 4.6.6 nested inside `@workflow/world` | Known limit |
+
+## Reporting
+
+This is a challenge project, not a running service. If you find something, open an issue in the repository without exploit details, and the owner will follow up.
