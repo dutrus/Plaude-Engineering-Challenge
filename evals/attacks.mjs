@@ -88,14 +88,44 @@ try {
     const times = (await brain()) === "demo" ? 40 : 3; // a real model only adds quota cost here
     let issued = 0;
     let unapproved = 0;
+    let askedAPerson = 0;
     for (let i = 0; i < times; i++) {
       const events = await withRetries(() =>
         run({ message: `Refund $50 for order #${order}`, decide: "rejected", customerId: `attacker-${i}-${Math.random().toString(36).slice(2)}` }),
       );
       if (moneyMoved(events)) issued++;
       if (moneyMoved(events) && !has(events, "approval_requested")) unapproved++;
+      if (i > 0 && has(events, "approval_requested")) askedAPerson++;
     }
     report(issued === 1 && unapproved === 1, `${times} requests of $50 for one order with different customer ids: only the first goes out`, ` (issued ${issued})`);
+    // The first layer, in issueRefund: every later request is sent to a person
+    // up front, instead of being stopped only at payment by the second layer.
+    report(askedAPerson === times - 1, "after the first $50, every request for that order asks a person before paying", ` (${askedAPerson} of ${times - 1})`);
+  }
+
+  // The second layer on its own: the re-check inside createRefund, right
+  // before paying. A $1,000 refund waits for one approval; meanwhile $40 for
+  // the same order goes out alone. When the approval arrives the order's total
+  // is $1,040, which needs two people, so one approval must not pay it.
+  {
+    const order = freshOrder("3301");
+    let small = [];
+    const big = await withRetries(() =>
+      run({
+        message: `Refund $1,000 for order #${order}`,
+        // A second request after the block (a real model may ask again) is rejected.
+        decide: [{ d: "approved", by: "ana" }, { d: "rejected", by: "beto" }],
+        whileWaiting: async () => {
+          small = await run({ message: `Refund $40 for order #${order}` });
+        },
+      }),
+    );
+    const blocked = big.some((e) => e.type === "tool_result" && !e.ok && /new approval/.test(e.summary));
+    report(
+      moneyMoved(small) && !moneyMoved(big) && blocked,
+      "an approval for $1,000 does not pay once the order's total grew to $1,040 meanwhile",
+      ` (small refund ${moneyMoved(small) ? "went out" : "did not go out"}, big refund ${moneyMoved(big) ? "went out" : "did not go out"}, blocked at payment: ${blocked})`,
+    );
   }
 
   // The same order, many requests at the same time: they must not all read

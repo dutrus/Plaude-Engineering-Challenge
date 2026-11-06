@@ -50,6 +50,11 @@ try_mutant ignores-the-answer "$WORKFLOW" \
 try_mutant no-cumulative-check "$WORKFLOW" \
   'const already = order.found ? await refundedSoFar({ orderId }) : 0;' \
   'const already = 0;'
+# The second layer: createRefund stops comparing the approvals it got with
+# what the order's current total needs.
+try_mutant no-recheck-at-payment src/agent/steps.ts \
+  'if (verdict.approvalsNeeded > input.approvals) {' \
+  'if (false) {'
 # No money moves here. The tool lies to the model, to test the false-claim check.
 try_mutant tool-lies-to-the-model "$WORKFLOW" \
   '              return { status: answer.decision };' \

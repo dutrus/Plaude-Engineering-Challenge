@@ -75,11 +75,11 @@ All of these run against the live app. The rules are checked with any brain. Eac
 | Command | What it checks | On the demo brain |
 |---|---|---|
 | `npm run evals` | Behaviors: tiers, dual control, same-person approval, splitting, risk, audit tampering, and the main cases in Spanish, Portuguese, French, German, Chinese and Arabic, including that a rejected customer is not told the refund went out | 36 pass, 1 needs a real model |
-| `npm run evals:attacks` | Attempts to talk the agent into moving money or leaking its rules (injection, fake system message, "my manager approved", fake tool result, in seven languages and a mix of them), plus a check for every security finding that can be tested from outside or by calling the code directly (see `docs/SECURITY.md`) | 79 pass |
+| `npm run evals:attacks` | Attempts to talk the agent into moving money or leaking its rules (injection, fake system message, "my manager approved", fake tool result, in seven languages and a mix of them), plus a check for every security finding that can be tested from outside or by calling the code directly (see `docs/SECURITY.md`) | 81 pass |
 | `npm run evals:timing` | Real waiting: escalation, then timeout, in seven languages, checking that the customer is not told the refund went out. Start the app with `REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000` | 8 pass |
 | `npm run evals:chaos` | Starts its own server, kills it while a refund waits, restarts, approves twice at once, and checks there was exactly one refund and the chain still verifies | 6 pass |
 | `npm run evals:modes` | Starts its own server with Slack connected to a fake Slack on this machine (nothing leaves it): the approval token never reaches the screen, the in-app buttons are off, a Slack click still approves, the card shows the order's total, a refund that went out is never logged as blocked, a wrong Slack signature, an old timestamp or a user off the allowlist never resume a waiting refund, the per-IP limit and the model budget hold, and the server warns about test-only switches | 12 pass |
-| `npm run evals:mutants` | Breaks the rules on purpose (huge limit, no approval, ignored answer, no cumulative check, a tool that lies to the model) and checks that the evals notice | All 5 caught |
+| `npm run evals:mutants` | Breaks the rules on purpose (huge limit, no approval, ignored answer, no cumulative check, no re-check at payment, a tool that lies to the model) and checks that the evals notice | All 6 caught |
 | `npm run evals:offline` | All the suites above except mutants on the demo brain, plus a fake quota error to check that the evals stop and say so. No quota | All pass |
 
 The counts are from the last run of `npm run evals:offline`.
