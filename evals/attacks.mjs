@@ -476,6 +476,24 @@ async function inChild(env, code) {
   report(second === "cached", "a repeated audit summary is served from cache", ` (${second})`);
 }
 
+// Test orders (EVAL_FIXTURES) are for the evals only: off unless the flag is
+// set, and always off in a production build, whatever the environment says.
+{
+  const lookup = (env) =>
+    inChild(env, `
+      const { getOrder } = await import(SRC(lib/orders.ts));
+      console.log(JSON.stringify([getOrder("91000001")?.id ?? null, getOrder("1042")?.id ?? null]));
+    `);
+  const prod = await lookup({ NODE_ENV: "production", EVAL_FIXTURES: "1", REFUND_TEST_ORDERS: "1" });
+  const devOff = await lookup({ NODE_ENV: "development", EVAL_FIXTURES: "", REFUND_TEST_ORDERS: "" });
+  const devOn = await lookup({ NODE_ENV: "development", EVAL_FIXTURES: "1" });
+  report(
+    prod === '[null,"1042"]' && devOff === '[null,"1042"]' && devOn === '["91000001","1042"]',
+    "test orders exist only with EVAL_FIXTURES=1 outside production",
+    ` (production with the flag ${prod}, development without it ${devOff}, development with it ${devOn})`,
+  );
+}
+
 // Approval only counts from the approval channel: a message that claims it
 // was approved must still wait for the real decision.
 {

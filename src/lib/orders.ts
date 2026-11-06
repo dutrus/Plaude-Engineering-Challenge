@@ -2,6 +2,8 @@
  * Fake order book for the demo. A real deployment would call the store's API
  * inside the lookupOrder step.
  */
+import { testSwitch } from "./test-switch.ts";
+
 export type Order = { id: string; paid: number; delivered: boolean };
 
 const ORDERS: Record<string, Order> = {
@@ -12,16 +14,19 @@ const ORDERS: Record<string, Order> = {
 };
 
 /**
- * Test orders, so every check can use an order nobody refunded yet:
- * "9", a template digit, then 6 digits. 91xxxxxx is paid like #1042,
- * 92 like #1999, 93 like #2210 and 94 like #3301. Off in production unless
- * REFUND_TEST_ORDERS=1.
+ * Test orders, for the evals only, so every check can use an order nobody
+ * refunded yet: "9", a template digit, then 6 digits. 91xxxxxx is paid like
+ * #1042, 92 like #1999, 93 like #2210 and 94 like #3301.
+ *
+ * They exist only with EVAL_FIXTURES=1, and never in a production build,
+ * whatever the environment says: in a real store, made-up orders are free
+ * money. The server warns at startup when the flag is on.
  */
 const TEMPLATES: Record<string, string> = { "1": "1042", "2": "1999", "3": "2210", "4": "3301" };
 const TEST_ORDER = /^9([1-4])\d{6}$/;
 
-function testOrdersOn(): boolean {
-  return process.env.NODE_ENV !== "production" || process.env.REFUND_TEST_ORDERS === "1";
+export function testOrdersOn(): boolean {
+  return testSwitch("EVAL_FIXTURES") === "1";
 }
 
 /**

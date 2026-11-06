@@ -26,7 +26,7 @@ mkdir -p "$OUT/fake"
 FAKE_429=1 COUNT_LOG="$(native_path "$OUT/fake/calls.jsonl")" \
   NODE_OPTIONS="--require $(native_path "$PWD/evals/tools/count-calls.cjs")" \
   AI_GATEWAY_API_KEY="" ANTHROPIC_API_KEY="" OPENROUTER_API_KEY="" GOOGLE_GENERATIVE_AI_API_KEY="fake-no-call-leaves-this-machine" \
-  AUDIT_LOG_PATH="$(native_path "$OUT/fake/audit.jsonl")" npx next dev -p "$PORT" > "$OUT/fake/dev.log" 2>&1 &
+  EVAL_FIXTURES=1 AUDIT_LOG_PATH="$(native_path "$OUT/fake/audit.jsonl")" npx next dev -p "$PORT" > "$OUT/fake/dev.log" 2>&1 &
 wait_for_app || exit 1
 npm run -s evals:attacks > "$OUT/fake.txt" 2>&1; expect $? "a daily quota error stops the suite with exit code 2" 2
 grep -q "quota ran out" "$OUT/fake.txt"; expect $? "and it says why" 0

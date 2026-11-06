@@ -17,7 +17,7 @@ export COUNT_LOG="$(native_path "$OUT/calls.jsonl")"
 export NODE_OPTIONS="--require $(native_path "$PWD/evals/tools/count-calls.cjs")"
 
 start_app() {
-  AUDIT_LOG_PATH="$(native_path "$OUT/audit-$1.jsonl")" npx next dev -p "$PORT" > "$OUT/dev-$1.log" 2>&1 &
+  EVAL_FIXTURES=1 AUDIT_LOG_PATH="$(native_path "$OUT/audit-$1.jsonl")" npx next dev -p "$PORT" > "$OUT/dev-$1.log" 2>&1 &
   wait_for_app
 }
 stop_on_quota() {

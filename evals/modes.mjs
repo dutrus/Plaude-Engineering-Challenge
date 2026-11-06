@@ -34,6 +34,7 @@ const slack = createServer((req, res) => {
 await new Promise((r) => slack.listen(SLACK_PORT, r));
 
 let server = null;
+let serverOutput = "";
 function start() {
   server = spawn("npx", ["next", "dev", "-p", String(PORT)], {
     env: {
@@ -54,11 +55,14 @@ function start() {
       REFUND_APPROVAL_TIMEOUT_MS: "20000",
       RATE_LIMIT_PER_MINUTE: "20",
       MODEL_CALLS_PER_HOUR: "7",
+      EVAL_FIXTURES: "1",
     },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
     shell: true,
     detached: process.platform !== "win32",
   });
+  // Keep what the server prints, to check its startup warning.
+  for (const stream of [server.stdout, server.stderr]) stream.on("data", (d) => (serverOutput += d));
 }
 function stop() {
   if (server) {
@@ -128,7 +132,13 @@ try {
     await sleep(1000);
   }
   const status = await (await fetch(`${BASE}/api/status`)).json();
-  report(status.brain === "demo" && status.slack === true, "the server runs the demo brain with Slack connected", ` (${JSON.stringify(status)})`);
+  report(status.brain === "demo" && status.slack === true && status.fixtures === true, "the server runs the demo brain with Slack connected and test orders on", ` (${JSON.stringify(status)})`);
+  for (let i = 0; i < 20 && !/WARNING: test-only switches are on/.test(serverOutput); i++) await sleep(500);
+  report(
+    /WARNING: test-only switches are on: .*EVAL_FIXTURES/.test(serverOutput),
+    "the server warns at startup that test-only switches are on",
+    ` (output: ${serverOutput.slice(-300)})`,
+  );
 
   // 1. Small refund, then the screen update fails right after it went out.
   // The log must say it went out, never that it was blocked.

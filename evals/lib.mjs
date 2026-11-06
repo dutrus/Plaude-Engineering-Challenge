@@ -85,10 +85,21 @@ export function stopForQuota(error) {
 }
 
 /** Which brain the app runs. The demo brain is scripted and speaks English only. */
-let knownBrain;
+let knownStatus;
+async function status() {
+  knownStatus ??= await (await fetch(`${BASE}/api/status`)).json();
+  return knownStatus;
+}
 export async function brain() {
-  knownBrain ??= (await (await fetch(`${BASE}/api/status`)).json()).brain;
-  return knownBrain;
+  return (await status()).brain;
+}
+
+/** The checks use test orders, which the app only has with EVAL_FIXTURES=1. */
+async function requireFixtures() {
+  if (!(await status()).fixtures) {
+    console.log("\nSTOPPED: the app has no test orders. Start it with EVAL_FIXTURES=1 (npm run dev, never a deployment); npm run evals:offline does it for you.");
+    process.exit(1);
+  }
 }
 
 // A run makes 3 to 6 model calls, so one run every 30 seconds stays around 10
@@ -107,7 +118,8 @@ async function pace() {
 
 // The cumulative check counts every refund an order ever got, so each check
 // needs an order nobody refunded yet. The app has test orders for that (see
-// src/lib/orders.ts): "9", a template digit, then 6 digits.
+// src/lib/orders.ts): "9", a template digit, then 6 digits. They only exist
+// when the app runs with EVAL_FIXTURES=1.
 const TEMPLATE = { "1042": "1", "1999": "2", "2210": "3", "3301": "4" };
 let nextOrder = Math.floor(Math.random() * 900_000);
 
@@ -130,6 +142,7 @@ export const withFreshOrders = (message) =>
  * never reported as a failure of the agent.
  */
 export async function run({ message, decide, customerId, whileWaiting }) {
+  await requireFixtures();
   await pace();
   const queue = Array.isArray(decide)
     ? [...decide]

@@ -33,7 +33,7 @@ Missing:
 
 ## Commands (terminal)
 - `npm install`, `npm run dev` (http://localhost:3000), `npx workflow web` to inspect runs.
-- `npm run evals` with `npm run dev` running (the dev approver only exists in next dev without Slack; a production build has none, so approvals there come only as signed Slack clicks). `npm run evals:offline` sets up everything itself.
+- `npm run evals` with `EVAL_FIXTURES=1 npm run dev` running (test orders, evals only, never in a deployment; the dev approver only exists in next dev without Slack; a production build has none, so approvals there come only as signed Slack clicks). `npm run evals:offline` sets up everything itself.
 - `npx tsc --noEmit` and `npx next build` before committing.
 - Do not use `pkill -f next`; kill by PID.
 - Short timings for tests: `REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000 npm run dev`.

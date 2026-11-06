@@ -70,7 +70,7 @@ The challenge asks for one pause and one human. I added four things a regulated 
 
 ## Testing it
 
-All of these run against the live app. The rules are checked with any brain. Each check uses its own test order (`9` plus a template digit plus 6 digits, see `src/lib/orders.ts`), because a refunded order stays refunded. Test orders are on in development; against a production build, start it with `REFUND_TEST_ORDERS=1`. The customer's language needs a real model: with the demo brain those checks are skipped, and the run says so.
+All of these run against the live app. The rules are checked with any brain. Each check uses its own test order (`9` plus a template digit plus 6 digits, see `src/lib/orders.ts`), because a refunded order stays refunded. Test orders only exist when the app runs with `EVAL_FIXTURES=1`, which is for the evals only: never set it in a deployment, where made-up orders would be refundable. A production build ignores it anyway, and the server prints a warning at startup whenever it is on. `npm run evals:offline` sets it for its own servers; to run a suite by hand, start the app with `EVAL_FIXTURES=1 npm run dev`. The customer's language needs a real model: with the demo brain those checks are skipped, and the run says so.
 
 | Command | What it checks |
 |---|---|
@@ -182,7 +182,7 @@ Rerun them after changing the instructions or the model. The suites answer appro
 - **Risk is a handful of rules.** It is there to help a reviewer look, not to catch fraud.
 - **The in-app approve buttons have no login.** They only exist in `next dev` with Slack not connected (`src/lib/dev-approver.ts`); a production build never turns them on, whatever the environment says, and the approval token goes to the screen only when they are on. Without Slack, anyone who can open the dev screen can approve with any name; they must at least give one, and two anonymous clicks are not two people. Slack is the real approval path, with signature check, an allowlist and the user id.
 - **The admin token is one shared secret.** `/api/audit` checks a single `AUDIT_ADMIN_TOKEN`, with no users, roles or expiry. A real back office puts the log behind its own login.
-- **Test-only switches live in the code.** `SLACK_API_URL` (a fake Slack) and `EVAL_FAULT_AFTER_REFUND` (a failure after a refund) exist for `evals:modes`. Both are off unless set, and a production build ignores them (`src/lib/test-switch.ts`), since `SLACK_API_URL` would send the Slack bot token to another host.
+- **Test-only switches live in the code.** `EVAL_FIXTURES` (test orders), `SLACK_API_URL` (a fake Slack) and `EVAL_FAULT_AFTER_REFUND` (a failure after a refund) exist for the evals only and are never used in a deployment. All are off unless set, a production build ignores them whatever the environment says (`src/lib/test-switch.ts`), and the server warns at startup when any is on (`src/instrumentation.ts`).
 - **Orders are fake** (`src/lib/orders.ts`). A real store API goes inside the `lookupOrder` step. Orders have no owner, so any customer can ask for a refund on any order number; the cumulative check caps the total per order, but a real store must check the order belongs to the signed-in customer.
 - **The customer id comes from the browser.** It only feeds the risk signals and the log, not the money rules. A real deployment takes it from a signed session.
 - **The demo orders run out.** A refunded order stays refunded in the log, so `#1042` can be refunded once per log file. Delete `.data/audit.jsonl` to start the demo over.
