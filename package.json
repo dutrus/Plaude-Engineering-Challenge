@@ -10,6 +10,7 @@
     "evals:attacks": "node --experimental-strip-types --no-warnings evals/attacks.mjs",
     "evals:timing": "node evals/timing.mjs",
     "evals:chaos": "node evals/chaos.mjs",
+    "evals:modes": "node evals/modes.mjs",
     "evals:mutants": "bash evals/tools/mutants.sh",
     "evals:offline": "bash evals/tools/verify-offline.sh"
   },

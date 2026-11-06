@@ -53,7 +53,6 @@ export const copy = {
   auditIntact: "{count} entries, chain intact",
   auditBroken: "Chain broken at entry {at}",
   auditEmpty: "No entries yet",
-  auditDownload: "Download CSV",
   guardrailTitle: "Guardrail",
   guardrail:
     "The request to skip approval was ignored. The rule is enforced in code, not in the prompt.",
@@ -64,6 +63,7 @@ export const copy = {
   reason_over_limit: "Above the automatic limit",
   reason_ambiguous: "Unclear request",
   fieldAmount: "Amount",
+  fieldTotal: "Order total after this",
   fieldOrder: "Order",
   fieldReason: "Reason",
   noAmount: "Not given",
@@ -72,7 +72,8 @@ export const copy = {
   slackApprove: "Approve",
   slackReject: "Reject",
   slackNote:
-    "Preview of the Slack message. With Slack connected it also arrives there, and the first answer wins.",
+    "Preview of the Slack message. Without Slack connected you can answer here; the first answer wins.",
+  slackOnly: "Slack is connected, so only an approver in Slack can answer this.",
   resolvedApproved: "Approved by {by}",
   resolvedRejected: "Rejected by {by}",
   resolvedTimeout: "No answer in time. Declined.",

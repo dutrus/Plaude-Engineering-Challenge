@@ -34,9 +34,18 @@ native_path() {
   if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi
 }
 
-# Empty values win over .env, which keeps a run on the demo brain and off any quota.
+# Test-only secrets, new on every run. The evals read them to sign Slack clicks
+# and to read the audit log; chaos and modes pass them to their own servers.
+export EVAL_SLACK_SECRET="eval-slack-$RANDOM$RANDOM"
+export AUDIT_ADMIN_TOKEN="eval-admin-$RANDOM$RANDOM$RANDOM"
+export EVAL_SLACK_APPROVERS="UEVALANA,UEVALBETO"
+
+# Empty values win over .env, which keeps a run on the demo brain and off any
+# quota, and off any real Slack workspace (no bot token: approvals stay in the app).
 start_demo_app() {
   AI_GATEWAY_API_KEY="" ANTHROPIC_API_KEY="" OPENROUTER_API_KEY="" GOOGLE_GENERATIVE_AI_API_KEY="" \
+    SLACK_BOT_TOKEN="" SLACK_CHANNEL_ID="" SLACK_API_URL="" \
+    SLACK_SIGNING_SECRET="$EVAL_SLACK_SECRET" SLACK_APPROVER_IDS="$EVAL_SLACK_APPROVERS" \
     AUDIT_LOG_PATH="$(native_path "$1/audit.jsonl")" npx next dev -p "$PORT" > "$1/dev.log" 2>&1 &
 }
 

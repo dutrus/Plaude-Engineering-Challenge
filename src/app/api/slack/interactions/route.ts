@@ -58,9 +58,11 @@ export async function POST(req: Request) {
 
   const approved = action.action_id === "approve";
   try {
+    // Dual control compares the user id: a name can be changed, the id cannot.
     await approvalHook.resume(token, {
       decision: approved ? "approved" : "rejected",
-      by: payload.user?.name ?? userId,
+      approverId: `slack:${userId}`,
+      by: (payload.user?.name ?? userId).slice(0, 80),
     });
   } catch (error) {
     if (HookNotFoundError.is(error)) {

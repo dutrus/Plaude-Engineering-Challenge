@@ -1,5 +1,6 @@
 import { HookNotFoundError } from "workflow/errors";
 import { approvalHook } from "@/agent/hooks";
+import { slackConfigured } from "@/lib/slack";
 
 export const dynamic = "force-dynamic";
 
@@ -7,13 +8,15 @@ export const dynamic = "force-dynamic";
  * Dev approver: the Approve / Reject buttons in the app's simulated Slack
  * card. It resumes the same hook the real Slack route resumes.
  *
- * Off in production unless ALLOW_DEV_APPROVER=1, because it has no login:
- * whoever knows a token could approve.
+ * It has no login: whoever knows a token could approve. So it is off when
+ * Slack is connected (Slack is then the only way to approve, and the token
+ * never reaches the screen), and off in production unless ALLOW_DEV_APPROVER=1.
  */
 export async function POST(req: Request) {
   if (
-    process.env.NODE_ENV === "production" &&
-    process.env.ALLOW_DEV_APPROVER !== "1"
+    slackConfigured() ||
+    (process.env.NODE_ENV === "production" &&
+      process.env.ALLOW_DEV_APPROVER !== "1")
   ) {
     return Response.json({ ok: false, error: "disabled" }, { status: 403 });
   }
@@ -29,10 +32,14 @@ export async function POST(req: Request) {
   if (!token || (decision !== "approved" && decision !== "rejected")) {
     return Response.json({ ok: false, error: "bad_request" }, { status: 400 });
   }
-  const by = typeof body?.by === "string" ? body.by.slice(0, 40) : undefined;
+  // Two clicks with no name must not count as two people.
+  const by = typeof body?.by === "string" ? body.by.trim().slice(0, 40) : "";
+  if (!by) {
+    return Response.json({ ok: false, error: "name_required" }, { status: 400 });
+  }
 
   try {
-    await approvalHook.resume(token, { decision, by });
+    await approvalHook.resume(token, { decision, approverId: `dev:${by}`, by });
     return Response.json({ ok: true });
   } catch (error) {
     if (HookNotFoundError.is(error)) {

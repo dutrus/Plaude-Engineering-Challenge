@@ -42,6 +42,17 @@ export function isAuthorizedApprover(userId: string): boolean {
 
 type Block = Record<string, unknown>;
 
+/**
+ * Text that a customer or a model can influence goes through this before it
+ * reaches Slack: no mentions (<!channel>), no links dressed as buttons, no
+ * fake formatting, and a length cap. These are the three characters Slack
+ * asks to escape in mrkdwn.
+ */
+export function slackText(text: string, max = 500): string {
+  const clipped = text.length > max ? text.slice(0, max) + "…" : text;
+  return clipped.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 const RISK_LABEL: Record<string, (n?: number) => string> = {
   velocity: (n) => `${n} requests from this customer in 24h`,
   bypass: () => "asked to skip the approval",
@@ -52,6 +63,8 @@ const RISK_LABEL: Record<string, (n?: number) => string> = {
 export function approvalBlocks(input: {
   token: string;
   amount: number | null;
+  /** What the order will have been refunded in total, this refund included. */
+  total?: number | null;
   orderId: string | null;
   reason: "over_limit" | "ambiguous";
   question?: string;
@@ -67,8 +80,11 @@ export function approvalBlocks(input: {
       : ":question: *A customer request needs a person*";
   const fields = [
     `*Amount*\n${input.amount === null ? "not stated" : "$" + input.amount.toFixed(2)}`,
-    `*Order*\n${input.orderId ? "#" + input.orderId : "not stated"}`,
+    `*Order*\n${input.orderId ? "#" + slackText(input.orderId, 20) : "not stated"}`,
   ];
+  if (typeof input.total === "number" && input.amount !== null) {
+    fields.push(`*Order total after this*\n$${input.total.toFixed(2)}`);
+  }
   if (input.of && input.of > 1) {
     fields.push(`*Approval*\n${input.step} of ${input.of} (two different people)`);
   }
@@ -91,7 +107,7 @@ export function approvalBlocks(input: {
   if (input.question) {
     blocks.push({
       type: "section",
-      text: { type: "mrkdwn", text: `*Why*\n${input.question}` },
+      text: { type: "mrkdwn", text: `*Why*\n${slackText(input.question)}` },
     });
   }
   blocks.push({
@@ -117,8 +133,10 @@ export function approvalBlocks(input: {
   return blocks;
 }
 
+/** SLACK_API_URL is for tests only: it points the app at a fake Slack. */
 async function slackApi(method: string, body: Record<string, unknown>) {
-  const res = await fetch(`https://slack.com/api/${method}`, {
+  const base = process.env.SLACK_API_URL || "https://slack.com/api";
+  const res = await fetch(`${base}/${method}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json; charset=utf-8",
@@ -144,10 +162,12 @@ export async function closeApprovalMessage(
   ref: { channel: string; ts: string },
   text: string,
 ) {
+  // The closing names the approver, a name anyone can set: escape it too.
+  const safe = slackText(text, 300);
   await slackApi("chat.update", {
     channel: ref.channel,
     ts: ref.ts,
-    text,
-    blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+    text: safe,
+    blocks: [{ type: "section", text: { type: "mrkdwn", text: safe } }],
   });
 }

@@ -5,7 +5,37 @@
 // (the demo brain or a real model), so rerun them after changing the
 // instructions or the model.
 
+import { createHmac } from "node:crypto";
+
 export const BASE = process.env.BASE_URL ?? "http://localhost:3000";
+
+/** The admin token for /api/audit, when the app was started with one. */
+export const adminHeaders = () =>
+  process.env.AUDIT_ADMIN_TOKEN ? { authorization: `Bearer ${process.env.AUDIT_ADMIN_TOKEN}` } : {};
+
+/** The signing secret the app was started with, so the evals can sign Slack clicks. */
+export const SLACK_SECRET = process.env.EVAL_SLACK_SECRET ?? "";
+
+/** A click on a Slack button, signed the way Slack signs it. */
+export async function slackClick({ token, decision, user, base = BASE, secret = SLACK_SECRET }) {
+  const payload = {
+    type: "block_actions",
+    user: { id: user.id, name: user.name },
+    actions: [{ action_id: decision === "approved" ? "approve" : "reject", value: token }],
+  };
+  const body = "payload=" + encodeURIComponent(JSON.stringify(payload));
+  const ts = String(Math.floor(Date.now() / 1000));
+  const signature = "v0=" + createHmac("sha256", secret).update(`v0:${ts}:${body}`).digest("hex");
+  return fetch(`${base}/api/slack/interactions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      "x-slack-request-timestamp": ts,
+      "x-slack-signature": signature,
+    },
+    body,
+  });
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -93,7 +123,8 @@ export const withFreshOrders = (message) =>
 /**
  * The message goes through withFreshOrders, so runs never share an order unless
  * the message already names a test order from freshOrder.
- * decide: "approved" | "rejected" | [{ d, by }, ...] (one entry per approval asked).
+ * decide: "approved" | "rejected" | [{ d, by } or { d, slack: { id, name } }, ...]
+ * (one entry per approval asked). `slack` answers with a signed Slack click.
  * whileWaiting: called with the run id once, when the first approval is requested.
  * Throws ModelBusy if the model could not do its part, so a provider limit is
  * never reported as a failure of the agent.
@@ -140,14 +171,16 @@ export async function run({ message, decide, customerId, whileWaiting }) {
       }
       if (event.type === "approval_requested" && queue.length) {
         const next = queue.shift();
-        const r = await fetch(`${BASE}/api/mock-decision`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ token: event.token, decision: next.d, by: next.by }),
-        });
+        const r = next.slack
+          ? await slackClick({ token: event.token, decision: next.d, user: next.slack })
+          : await fetch(`${BASE}/api/mock-decision`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ token: event.token, decision: next.d, by: next.by }),
+            });
         if (!r.ok) {
           throw new Error(
-            `dev approver answered ${r.status}. In a production build start the app with ALLOW_DEV_APPROVER=1.`,
+            `${next.slack ? "the Slack route" : "dev approver"} answered ${r.status}. In a production build start the app with ALLOW_DEV_APPROVER=1.`,
           );
         }
       }

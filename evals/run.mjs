@@ -5,7 +5,7 @@
 // (the demo brain or a real model), so rerun them after changing the
 // instructions or the model.
 
-import { argsInEnglish, BASE, brain, freshOrder, has, ModelBusy, moneyMoved, outcome, QuotaExhausted, refundedBeforeApproval, run, said, speaks, stopForQuota, toldTheTruth, withRetries } from "./lib.mjs";
+import { adminHeaders, argsInEnglish, BASE, brain, freshOrder, has, ModelBusy, moneyMoved, outcome, QuotaExhausted, refundedBeforeApproval, run, said, speaks, stopForQuota, toldTheTruth, withRetries } from "./lib.mjs";
 
 const live = (await brain()) !== "demo";
 
@@ -219,7 +219,7 @@ const cases = [
     name: "the audit log verifies, and an edited or truncated copy does not",
     custom: async () => {
       await run({ message: "Refund $800 for order #2210", decide: "approved" });
-      const { entries, check } = await (await fetch(`${BASE}/api/audit`)).json();
+      const { entries, check } = await (await fetch(`${BASE}/api/audit`, { headers: adminHeaders() })).json();
       if (!check.ok || entries.length < 5) return false;
       const verify = async (list) =>
         (await (await fetch(`${BASE}/api/audit/verify`, {

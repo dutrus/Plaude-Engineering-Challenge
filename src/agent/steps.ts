@@ -20,6 +20,16 @@ import {
 /** Everything the screen shows travels on one named stream. */
 export async function emit(event: AgentEvent) {
   "use step";
+  // Evals only (evals:modes): makes the screen update fail right after a
+  // refund went out, to check the log still says it went out. Off by default.
+  if (
+    process.env.EVAL_FAULT_AFTER_REFUND === "1" &&
+    event.type === "tool_result" &&
+    event.ok &&
+    /issued/.test(event.summary)
+  ) {
+    throw new FatalError("eval_fault_after_refund");
+  }
   const writer = getWritable<AgentEvent>({ namespace: "events" }).getWriter();
   try {
     await writer.write(event);
@@ -147,9 +157,20 @@ export async function createRefund(input: {
   });
 }
 
+/**
+ * The random part of an approval token, and whether the screen may see the
+ * token. With Slack connected only Slack gets it, so a customer who watches
+ * their own run cannot approve it.
+ */
+export async function approvalTicket() {
+  "use step";
+  return { secret: crypto.randomUUID(), tokenOnScreen: !slackConfigured() };
+}
+
 export async function askInSlack(input: {
   token: string;
   amount: number | null;
+  total?: number | null;
   orderId: string | null;
   reason: "over_limit" | "ambiguous";
   question?: string;

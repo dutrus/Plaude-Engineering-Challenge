@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { readAudit } from "@/lib/audit";
 import { verifyChain } from "@/lib/audit-chain";
 
@@ -10,9 +11,20 @@ export const dynamic = "force-dynamic";
  *   /api/audit?summary=1       count and chain check only
  *   /api/audit?format=csv      spreadsheet export
  *
- * It exposes customer messages and approver names, so in production put it
- * behind the same login as the rest of the back office.
+ * It holds customer messages and approver names, so everything but the
+ * summary needs the admin token: `Authorization: Bearer <AUDIT_ADMIN_TOKEN>`.
+ * With no AUDIT_ADMIN_TOKEN set, nobody can read it. The summary (a count and
+ * whether the chain verifies) has no personal data and stays public.
  */
+function isAdmin(req: Request): boolean {
+  const expected = process.env.AUDIT_ADMIN_TOKEN;
+  const given = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
+  if (!expected || !given) return false;
+  // Hash both sides so the comparison takes the same time whatever the length.
+  const digest = (s: string) => createHash("sha256").update(s).digest();
+  return timingSafeEqual(digest(given), digest(expected));
+}
+
 export function GET(req: Request) {
   const url = new URL(req.url);
   const all = readAudit();
@@ -20,6 +32,9 @@ export function GET(req: Request) {
 
   if (url.searchParams.get("summary")) {
     return Response.json({ count: all.length, check });
+  }
+  if (!isAdmin(req)) {
+    return Response.json({ error: "admin_token_required" }, { status: 401 });
   }
 
   const runId = url.searchParams.get("runId");

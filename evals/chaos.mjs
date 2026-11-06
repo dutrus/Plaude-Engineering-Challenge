@@ -43,7 +43,8 @@ async function ready() {
   throw new Error("server did not start");
 }
 
-const audit = async (runId) => (await (await fetch(`${BASE}/api/audit?runId=${runId}`)).json()).entries;
+const adminHeaders = process.env.AUDIT_ADMIN_TOKEN ? { authorization: `Bearer ${process.env.AUDIT_ADMIN_TOKEN}` } : {};
+const audit = async (runId) => (await (await fetch(`${BASE}/api/audit?runId=${runId}`, { headers: adminHeaders })).json()).entries;
 let failed = 0;
 const report = (ok, name, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail}`);

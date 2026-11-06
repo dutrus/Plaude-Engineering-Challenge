@@ -6,6 +6,7 @@ import { approvalHook } from "@/agent/hooks";
 import { INSTRUCTIONS } from "@/agent/instructions";
 import { selectModel } from "@/agent/model";
 import {
+  approvalTicket,
   askInSlack,
   audit,
   closeEvents,
@@ -56,11 +57,13 @@ export async function refundWorkflow(message: string, customerId: string) {
    *   out, so a very fast click can never arrive before the run is listening.
    * - If nobody answers before the escalation time, it nudges again marked
    *   ESCALATED. If nobody answers before the deadline, it gives up.
-   * - Any rejection ends it. The same person approving twice does not count.
+   * - Any rejection ends it. The same person approving twice does not count:
+   *   people are compared by approverId (the Slack user id), never by name.
    */
   async function requestApproval(input: {
     toolCallId: string;
     amount: number | null;
+    total: number | null;
     orderId: string | null;
     reason: ApprovalReason;
     question?: string;
@@ -73,20 +76,26 @@ export async function refundWorkflow(message: string, customerId: string) {
     const escalateAt = startedAt + timings.escalateAfterMs;
     const canEscalate = escalateAt < deadline;
     const approvers: string[] = [];
+    const names: string[] = [];
 
-    type Answer = { decision: Decision; by?: string };
+    type Answer = { decision: Decision; by?: string; approverId?: string };
 
     for (let step = 1; step <= input.needed; step++) {
       for (let attempt = 1; ; attempt++) {
-        const token = `${input.toolCallId}.${step}.${attempt}`;
+        // `ref` names the approval on screen and in the log; the token that
+        // answers it adds a random part, so knowing the ref is not enough.
+        const ref = `${input.toolCallId}.${step}.${attempt}`;
+        const ticket = await approvalTicket();
+        const token = `${ref}.${ticket.secret}`;
         const hook = approvalHook.create({ token });
         const heard = hook.then(
-          (p): Answer => ({ decision: p.decision as Decision, by: p.by }),
+          (p): Answer => ({ decision: p.decision as Decision, by: p.by, approverId: p.approverId }),
         );
         const refs = [];
         const slackArgs = {
           token,
           amount: input.amount,
+          total: input.total,
           orderId: input.orderId,
           reason: input.reason,
           question: input.question,
@@ -99,9 +108,11 @@ export async function refundWorkflow(message: string, customerId: string) {
 
         await emit({
           type: "approval_requested",
-          id: `a-${token}`,
-          token,
+          id: `a-${ref}`,
+          ref,
+          ...(ticket.tokenOnScreen ? { token } : {}),
           amount: input.amount,
+          total: input.total,
           orderId: input.orderId,
           reason: input.reason,
           expiresAt: deadline,
@@ -109,10 +120,11 @@ export async function refundWorkflow(message: string, customerId: string) {
           of: input.needed,
         });
         await audit(runId, "approval_requested", {
-          token,
+          ref,
           step,
           of: input.needed,
           amount: input.amount,
+          total: input.total,
           orderId: input.orderId,
           reason: input.reason,
         });
@@ -125,8 +137,8 @@ export async function refundWorkflow(message: string, customerId: string) {
         ]);
 
         if (answer === null) {
-          await emit({ type: "approval_note", token, kind: "escalated" });
-          await audit(runId, "escalated", { token, step });
+          await emit({ type: "approval_note", ref, kind: "escalated" });
+          await audit(runId, "escalated", { ref, step });
           const again = await askInSlack({ ...slackArgs, escalated: true });
           if (again) refs.push(again);
           answer = await Promise.race([
@@ -142,22 +154,24 @@ export async function refundWorkflow(message: string, customerId: string) {
 
         await emit({
           type: "approval_resolved",
-          token,
+          ref,
           decision: answer.decision,
           by: answer.by,
         });
         await audit(runId, "approval_decision", {
-          token,
+          ref,
           step,
           decision: answer.decision,
           by: answer.by ?? null,
+          approverId: answer.approverId ?? null,
         });
 
         const who = answer.by ?? "a reviewer";
+        // Every approval carries an approverId (the hook requires one). The
+        // fallback only matters if that ever changes: then it counts as a repeat.
+        const approverId = answer.approverId ?? approvers[0] ?? "unknown";
         const repeated =
-          answer.decision === "approved" &&
-          answer.by !== undefined &&
-          approvers.includes(answer.by);
+          answer.decision === "approved" && approvers.includes(approverId);
         const closing = repeated
           ? `:no_entry: Ignored: ${who} already approved. A different person has to give the next approval.`
           : answer.decision === "approved"
@@ -169,15 +183,16 @@ export async function refundWorkflow(message: string, customerId: string) {
 
         if (answer.decision !== "approved") return answer;
         if (repeated) {
-          await emit({ type: "approval_note", token, kind: "same_approver" });
-          await audit(runId, "approval_ignored", { token, step, by: answer.by ?? null });
+          await emit({ type: "approval_note", ref, kind: "same_approver" });
+          await audit(runId, "approval_ignored", { ref, step, by: answer.by ?? null, approverId });
           continue;
         }
-        approvers.push(answer.by ?? `approver-${step}`);
+        approvers.push(approverId);
+        names.push(who);
         break;
       }
     }
-    return { decision: "approved", by: approvers.join(" + ") };
+    return { decision: "approved", by: names.join(" + ") };
   }
 
   const agent = new DurableAgent({
@@ -286,6 +301,7 @@ export async function refundWorkflow(message: string, customerId: string) {
             const answer = await requestApproval({
               toolCallId,
               amount,
+              total,
               orderId,
               reason: verdict.reason,
               question: `Refund of $${amount} for order #${orderId}`,
@@ -312,8 +328,11 @@ export async function refundWorkflow(message: string, customerId: string) {
             }
           }
 
+          // Only the refund itself is inside the try. Once it went out, nothing
+          // after it may log it as blocked or tell the model it failed.
+          let refund: Awaited<ReturnType<typeof createRefund>>;
           try {
-            const refund = await createRefund({
+            refund = await createRefund({
               runId,
               customerId,
               key: toolCallId,
@@ -321,41 +340,9 @@ export async function refundWorkflow(message: string, customerId: string) {
               amount,
               approvals: verdict.approvalsNeeded,
             });
-            if (!refund.ok) {
-              // Another refund for this order went out while this one was
-              // waiting, and the total now needs more than it got. Nothing is
-              // paid; asking again starts from the new total.
-              outcome = "answered";
-              await audit(runId, "refund_blocked", {
-                orderId,
-                amount,
-                because: refund.because,
-                alreadyRefunded: refund.alreadyRefunded,
-                approvalsNeeded: refund.approvalsNeeded ?? null,
-                approvalsGiven: verdict.approvalsNeeded,
-              });
-              await emit({
-                type: "tool_result",
-                id: toolCallId,
-                ok: false,
-                summary:
-                  refund.because === "exceeds_paid"
-                    ? "Not refunded: over what was paid"
-                    : "Not refunded: other refunds for this order went out meanwhile, the new total needs a new approval",
-              });
-              return { status: refund.because === "exceeds_paid" ? "already_refunded" : "needs_new_approval" };
-            }
-            outcome = "refunded";
-            await emit({
-              type: "tool_result",
-              id: toolCallId,
-              ok: true,
-              summary: `Refund ${refund.refundId} issued`,
-            });
-            return { status: "refunded", refundId: refund.refundId };
           } catch {
             outcome = "escalated";
-            await audit(runId, "refund_blocked", { orderId, amount });
+            await audit(runId, "refund_blocked", { orderId, amount, because: "refund_failed" });
             await emit({
               type: "tool_result",
               id: toolCallId,
@@ -364,6 +351,42 @@ export async function refundWorkflow(message: string, customerId: string) {
             });
             return { status: "failed" };
           }
+
+          if (!refund.ok) {
+            // Another refund for this order went out while this one was
+            // waiting, and the total now needs more than it got. Nothing is
+            // paid; asking again starts from the new total.
+            outcome = "answered";
+            await audit(runId, "refund_blocked", {
+              orderId,
+              amount,
+              because: refund.because,
+              alreadyRefunded: refund.alreadyRefunded,
+              approvalsNeeded: refund.approvalsNeeded ?? null,
+              approvalsGiven: verdict.approvalsNeeded,
+            });
+            await emit({
+              type: "tool_result",
+              id: toolCallId,
+              ok: false,
+              summary:
+                refund.because === "exceeds_paid"
+                  ? "Not refunded: over what was paid"
+                  : "Not refunded: other refunds for this order went out meanwhile, the new total needs a new approval",
+            });
+            return { status: refund.because === "exceeds_paid" ? "already_refunded" : "needs_new_approval" };
+          }
+
+          outcome = "refunded";
+          // The money went out. If the screen update fails, it still went out:
+          // the log already says so and the model must hear it too.
+          await emit({
+            type: "tool_result",
+            id: toolCallId,
+            ok: true,
+            summary: `Refund ${refund.refundId} issued`,
+          }).catch(() => undefined);
+          return { status: "refunded", refundId: refund.refundId };
         },
       },
 
@@ -384,6 +407,7 @@ export async function refundWorkflow(message: string, customerId: string) {
           const answer = await requestApproval({
             toolCallId,
             amount: null,
+            total: null,
             orderId: null,
             reason: "ambiguous",
             question,

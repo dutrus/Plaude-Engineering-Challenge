@@ -43,8 +43,11 @@ export type Entry =
   | {
       kind: "approval";
       id: string;
-      token: string;
+      ref: string;
+      /** Only while Slack is not connected: the in-app buttons need it. */
+      token?: string;
       amount: number | null;
+      total: number | null;
       orderId: string | null;
       reason: ApprovalReason;
       expiresAt: number;
@@ -200,7 +203,7 @@ function applyEvent(state: RunState, e: AgentEvent, id: string): RunState {
       return {
         ...state,
         entries: state.entries.map((x) =>
-          x.kind === "approval" && x.token === e.token
+          x.kind === "approval" && x.ref === e.ref
             ? e.kind === "escalated"
               ? { ...x, escalated: true }
               : { ...x, status: "ignored" as const }
@@ -217,8 +220,10 @@ function applyEvent(state: RunState, e: AgentEvent, id: string): RunState {
           {
             kind: "approval",
             id: e.id,
+            ref: e.ref,
             token: e.token,
             amount: e.amount,
+            total: e.total,
             orderId: e.orderId,
             reason: e.reason,
             expiresAt: e.expiresAt,
@@ -236,7 +241,7 @@ function applyEvent(state: RunState, e: AgentEvent, id: string): RunState {
         phase: "working",
         entries: holdRunningTools(
           state.entries.map((x) =>
-            x.kind === "approval" && x.token === e.token
+            x.kind === "approval" && x.ref === e.ref
               ? { ...x, status: e.decision, by: e.by }
               : x,
           ),

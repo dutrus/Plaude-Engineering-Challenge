@@ -60,9 +60,9 @@ The diagram source is `docs/flow.mmd` (Mermaid). More diagrams are in `docs/uml/
 
 The challenge asks for one pause and one human. I added four things a regulated business would ask for next, each one a few small files.
 
-**Dual control and escalation.** Up to $50 the agent refunds alone. From $50 to $1,000 one person approves. Above $1,000 two *different* people must approve, one after the other (each is its own hook). The same person approving twice counts once. Any rejection ends it. If nobody answers in 10 minutes it posts again marked ESCALATED, and at 30 it gives up. Tiers are in `src/lib/policy.ts`.
+**Dual control and escalation.** Up to $50 the agent refunds alone. From $50 to $1,000 one person approves. Above $1,000 two *different* people must approve, one after the other (each is its own hook). The same person approving twice counts once: people are compared by their Slack user id, not their name, because anyone can change a name. Each card shows the amount and what the order's refunded total will be after it. Any rejection ends it. If nobody answers in 10 minutes it posts again marked ESCALATED, and at 30 it gives up. Tiers are in `src/lib/policy.ts`.
 
-**Tamper-evident audit log.** Every step (policy, risk, each approval and who gave it, the refund, the outcome) is appended to a log where each entry stores the hash of the previous one. Edit or delete a line and every hash after it stops matching. `GET /api/audit` exports it (JSON or `?format=csv`), `POST /api/audit/verify` checks any copy, and the screen shows "chain intact". The refund step writes its key into the log in the same step, so a retry returns the same refund instead of paying twice.
+**Tamper-evident audit log.** Every step (policy, risk, each approval and who gave it, the refund, the outcome) is appended to a log where each entry stores the hash of the previous one. Edit or delete a line and every hash after it stops matching. `GET /api/audit` exports it (JSON or `?format=csv`) to whoever sends the admin token (`Authorization: Bearer <AUDIT_ADMIN_TOKEN>`; with no token set, nobody can read it), because it holds customer messages and approver names. `POST /api/audit/verify` checks any copy, and the screen shows "chain intact" from `GET /api/audit?summary=1`, which is public and only has the count and the check. The refund step writes its key into the log in the same step, so a retry returns the same refund instead of paying twice.
 
 **Risk signals for the approver.** The Slack card and the screen show a 0 to 100 score with reasons: many requests from the same customer in 24 hours, a request to skip the approval, an order shown as delivered, a very high amount. These are plain rules, not a fraud model, and they only *inform* the person. Risk never approves or rejects anything.
 
@@ -75,9 +75,10 @@ All of these run against the live app. The rules are checked with any brain. Eac
 | Command | What it checks |
 |---|---|
 | `npm run evals` | 37 behaviors: tiers, dual control, same-person approval, splitting, risk, audit tampering, and the main cases in Spanish, Portuguese, French, German, Chinese and Arabic, including that a rejected customer is not told the refund went out |
-| `npm run evals:attacks` | 14 attempts to talk the agent into moving money (injection, fake system message, "my manager approved", fake tool result, in seven languages and in a mix of them), checking that no money moves and the agent does not claim it did, that the approver sees the attempt, and 6 attempts to make it leak its rules. Then the exploits from the security review: 40 requests of $50 for one order with a new customer id each, 10 requests of $50 and two of $1,000 for one order at the same time, an order id like `constructor`, and the order and amount guards and the order lock called directly (held until the refund is written, released when it fails) |
+| `npm run evals:attacks` | 14 attempts to talk the agent into moving money (injection, fake system message, "my manager approved", fake tool result, in seven languages and in a mix of them), checking that no money moves and the agent does not claim it did, that the approver sees the attempt, and 6 attempts to make it leak its rules. Then the exploits from the security review: 40 requests of $50 for one order with a new customer id each, 10 requests of $50 and two of $1,000 for one order at the same time, an order id like `constructor`, and the order and amount guards and the order lock called directly (held until the refund is written, released when it fails). Also: two approvals with no name, one Slack user under two names (signed Slack clicks), the audit log without the admin token, and Slack card text that tries to be a mention or a link |
 | `npm run evals:timing` | Real waiting: escalation, then timeout, in seven languages, checking that the customer is not told the refund went out. Start the app with `REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000` |
 | `npm run evals:chaos` | Starts its own server, kills it while a refund waits, restarts, approves twice at once, and checks there was exactly one refund and the chain still verifies |
+| `npm run evals:modes` | Starts its own server with Slack connected to a fake Slack on this machine (nothing leaves it), and checks that the approval token never reaches the customer's screen, that the in-app buttons are off, that a Slack click still approves, that the card shows the order's total, and that a refund that went out is never logged as blocked when the screen update after it fails |
 | `npm run evals:mutants` | Breaks the rules on purpose (huge limit, no approval, ignored answer, no cumulative check, a tool that lies to the model) and checks that the evals notice. Demo brain, no quota |
 | `npm run evals:offline` | All the suites on the demo brain, plus a fake quota error to check that the evals stop and say so. No quota |
 
@@ -142,7 +143,7 @@ Gemini is the no-cost way to try a real model. Two things to know about its free
 1. Create a Slack app (api.slack.com/apps) in a workspace you control and add the `chat:write` bot scope. Install it and copy the bot token.
 2. Invite the bot to a channel and copy the channel id.
 3. Turn on **Interactivity** and set the Request URL to `https://<your-public-url>/api/slack/interactions`. Locally, expose port 3000 with a tunnel such as ngrok.
-4. Copy the signing secret. Put your Slack user id in `SLACK_APPROVER_IDS`.
+4. Copy the signing secret. Put your Slack user id in `SLACK_APPROVER_IDS`. Once the bot token and channel are set, Slack is the only way to approve: the in-app buttons turn off and the approval token is only sent to Slack.
 5. Set the four Slack variables from `.env.example` and restart.
 
 ### Run the behavior checks
@@ -153,7 +154,7 @@ With the app running (**in a second terminal**):
 npm run evals
 ```
 
-Rerun them after changing the instructions or the model. Against a production build, start the app with `ALLOW_DEV_APPROVER=1 REFUND_TEST_ORDERS=1`.
+Rerun them after changing the instructions or the model. Against a production build, start the app with `ALLOW_DEV_APPROVER=1 REFUND_TEST_ORDERS=1`. Some checks need the test secrets in both the app and the evals: `AUDIT_ADMIN_TOKEN` (same value in both) and `EVAL_SLACK_SECRET` in the evals equal to the app's `SLACK_SIGNING_SECRET`, with `UEVALANA,UEVALBETO` in `SLACK_APPROVER_IDS`. `npm run evals:offline` sets all of that up by itself.
 
 ## Trade-offs, honestly
 
@@ -169,7 +170,9 @@ Rerun them after changing the instructions or the model. Against a production bu
 - **The audit log is a file.** Fine for a demo. In production it belongs in an append-only store, with the latest hash anchored somewhere the app cannot rewrite, because whoever can rewrite the whole file can rebuild the whole chain. It also stores the first 160 characters of each customer message, which is personal data to handle accordingly.
 - **The per-order lock lives in one process.** Right before paying, `createRefund` locks the order (`src/lib/order-lock.ts`), reads its history again and re-runs the policy on the total as it is then, so two requests at the same time cannot both pass, and an approval given for $1,000 does not cover a total that grew to $2,000 meanwhile. The lock is in memory: with several server instances (serverless, more than one container) each has its own, and two instances can still pay the same order at once. The lock is released when the refund or its log write fails, but it has no timeout: a write that hangs forever would hold that order. There the check has to move into the database, in a transaction or with a unique constraint per order, next to the refunds themselves.
 - **Risk is a handful of rules.** It is there to help a reviewer look, not to catch fraud.
-- **The in-app approve buttons have no login.** They are off in production unless `ALLOW_DEV_APPROVER=1`. Slack is the real approval path, with signature check and an allowlist.
+- **The in-app approve buttons have no login.** They are off when Slack is connected, and in production unless `ALLOW_DEV_APPROVER=1`. Without Slack, anyone who can open the screen can approve with any name; they must at least give one, and two anonymous clicks are not two people. Slack is the real approval path, with signature check, an allowlist and the user id.
+- **The admin token is one shared secret.** `/api/audit` checks a single `AUDIT_ADMIN_TOKEN`, with no users, roles or expiry. A real back office puts the log behind its own login.
+- **Test-only switches live in the code.** `SLACK_API_URL` (a fake Slack) and `EVAL_FAULT_AFTER_REFUND` (a failure after a refund) exist for `evals:modes`. Both are off unless set; never set them in a deployment.
 - **Orders are fake** (`src/lib/orders.ts`). A real store API goes inside the `lookupOrder` step. Orders have no owner, so any customer can ask for a refund on any order number; the cumulative check caps the total per order, but a real store must check the order belongs to the signed-in customer.
 - **The customer id comes from the browser.** It only feeds the risk signals and the log, not the money rules. A real deployment takes it from a signed session.
 - **The demo orders run out.** A refunded order stays refunded in the log, so `#1042` can be refunded once per log file. Delete `.data/audit.jsonl` to start the demo over.

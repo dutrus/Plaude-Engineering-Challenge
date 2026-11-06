@@ -45,8 +45,16 @@ export type AgentEvent =
   | {
       type: "approval_requested";
       id: string;
-      token: string;
+      /** Names this approval for the screen. Not enough to answer it. */
+      ref: string;
+      /**
+       * What answers it. Only sent while Slack is not connected, for the
+       * in-app buttons; with Slack connected it only goes to Slack.
+       */
+      token?: string;
       amount: number | null;
+      /** The order's refunded total if this one goes out (null when no amount). */
+      total: number | null;
       orderId: string | null;
       reason: ApprovalReason;
       expiresAt: number;
@@ -54,8 +62,8 @@ export type AgentEvent =
       step: number;
       of: number;
     }
-  | { type: "approval_note"; token: string; kind: "escalated" | "same_approver" }
-  | { type: "approval_resolved"; token: string; decision: Decision; by?: string }
+  | { type: "approval_note"; ref: string; kind: "escalated" | "same_approver" }
+  | { type: "approval_resolved"; ref: string; decision: Decision; by?: string }
   | {
       type: "risk";
       id: string;

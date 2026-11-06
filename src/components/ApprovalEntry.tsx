@@ -93,6 +93,12 @@ export function ApprovalEntry({ d, entry, onDecide }: Props) {
               {entry.amount === null ? d.noAmount : money(entry.amount)}
             </dd>
           </div>
+          {entry.total !== null && entry.total !== entry.amount && (
+            <div>
+              <dt>{d.fieldTotal}</dt>
+              <dd>{money(entry.total)}</dd>
+            </div>
+          )}
           <div>
             <dt>{d.fieldOrder}</dt>
             <dd>{entry.orderId ? `#${entry.orderId}` : d.noOrder}</dd>
@@ -103,25 +109,31 @@ export function ApprovalEntry({ d, entry, onDecide }: Props) {
           </div>
         </dl>
 
-        <div className="slack__actions">
-          <button
-            type="button"
-            className="btn btn--approve"
-            disabled={!pending}
-            onClick={() => onDecide(entry.token, "approved")}
-          >
-            {d.slackApprove}
-          </button>
-          <button
-            type="button"
-            className="btn btn--reject"
-            disabled={!pending}
-            onClick={() => onDecide(entry.token, "rejected")}
-          >
-            {d.slackReject}
-          </button>
-        </div>
-        <p className="slack__note">{d.slackNote}</p>
+        {entry.token ? (
+          <>
+            <div className="slack__actions">
+              <button
+                type="button"
+                className="btn btn--approve"
+                disabled={!pending}
+                onClick={() => entry.token && onDecide(entry.token, "approved")}
+              >
+                {d.slackApprove}
+              </button>
+              <button
+                type="button"
+                className="btn btn--reject"
+                disabled={!pending}
+                onClick={() => entry.token && onDecide(entry.token, "rejected")}
+              >
+                {d.slackReject}
+              </button>
+            </div>
+            <p className="slack__note">{d.slackNote}</p>
+          </>
+        ) : (
+          <p className="slack__note">{d.slackOnly}</p>
+        )}
       </div>
     </div>
   );

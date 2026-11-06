@@ -8,7 +8,10 @@ type Summary = {
   check: { ok: true; count: number } | { ok: false; brokenAt: number };
 };
 
-/** Shows whether the audit chain still verifies, and lets you download it. */
+/**
+ * Shows whether the audit chain still verifies. The log itself is for admins
+ * (/api/audit with the admin token), so the customer screen does not link it.
+ */
 export function AuditFooter({ d, refresh }: { d: Dict; refresh: unknown }) {
   const [summary, setSummary] = useState<Summary | null>(null);
 
@@ -38,9 +41,6 @@ export function AuditFooter({ d, refresh }: { d: Dict; refresh: unknown }) {
       <span className={`audit__state${broken ? " audit__state--bad" : ""}`}>
         <strong>{d.auditTitle}:</strong> {text}
       </span>
-      <a className="audit__link" href="/api/audit?format=csv">
-        {d.auditDownload}
-      </a>
     </div>
   );
 }

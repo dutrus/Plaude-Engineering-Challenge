@@ -33,8 +33,13 @@ grep -q "quota ran out" "$OUT/fake.txt"; expect $? "and it says why" 0
 grep -q '^FAIL' "$OUT/fake.txt"; expect $? "and no check is reported as failed" 1
 stop_server
 
-# Chaos starts its own server. Empty keys keep it on the demo brain too.
+# Chaos and modes start their own servers. Empty keys keep them on the demo
+# brain too, and modes points Slack at a fake on this machine.
 AI_GATEWAY_API_KEY="" ANTHROPIC_API_KEY="" OPENROUTER_API_KEY="" GOOGLE_GENERATIVE_AI_API_KEY="" \
+  SLACK_BOT_TOKEN="" SLACK_CHANNEL_ID="" \
   npm run -s evals:chaos > "$OUT/chaos.txt" 2>&1; expect $? "chaos on the demo brain: $(grep -c '^PASS' "$OUT/chaos.txt") passed" 0
+AI_GATEWAY_API_KEY="" ANTHROPIC_API_KEY="" OPENROUTER_API_KEY="" GOOGLE_GENERATIVE_AI_API_KEY="" \
+  npm run -s evals:modes > "$OUT/modes.txt" 2>&1; expect $? "modes on the demo brain: $(grep -c '^PASS' "$OUT/modes.txt") passed" 0
+grep -h '^FAIL' "$OUT"/*.txt
 
 exit "$failed"
