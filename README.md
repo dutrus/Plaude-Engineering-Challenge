@@ -144,11 +144,32 @@ Gemini is the no-cost way to try a real model. Two things to know about its free
 
 ### Connect Slack
 
-1. Create a Slack app (api.slack.com/apps) in a workspace you control and add the `chat:write` bot scope. Install it and copy the bot token.
-2. Invite the bot to a channel and copy the channel id.
-3. Turn on **Interactivity** and set the Request URL to `https://<your-public-url>/api/slack/interactions`. Locally, expose port 3000 with a tunnel such as ngrok.
-4. Copy the signing secret. Put your Slack user id in `SLACK_APPROVER_IDS`. Once the bot token and channel are set, Slack is the only way to approve: the in-app buttons turn off and the approval token is only sent to Slack.
-5. Set the four Slack variables from `.env.example` and restart.
+1. **Create the app** at api.slack.com/apps in a workspace you control.
+2. **Scopes.** Add the `chat:write` bot scope and nothing else. Install the app and copy the bot token.
+3. **Socket Mode off.** If Socket Mode is on, Slack ignores the Request URL and the clicks never reach the app. Turning it off also switches Interactivity to Off, so turn Interactivity back on afterwards.
+4. **Interactivity on**, with the Request URL `https://<your-domain>/api/slack/interactions`. No event subscriptions are needed.
+5. **Invite the app to the channel** where approvals go, and copy the channel id.
+6. **Set the variables in `.env.local`** (names only here, never commit values): `SLACK_BOT_TOKEN`, `SLACK_CHANNEL_ID`, `SLACK_SIGNING_SECRET` (from Basic Information) and `SLACK_APPROVER_IDS` (comma-separated Slack user ids allowed to approve). Restart the app. Once the bot token and channel are set, Slack is the only way to approve: the in-app buttons turn off and the approval token is only sent to Slack.
+
+**Local testing with ngrok.** The tunnel is for tests only, with fake data. `npm run dev` must never be exposed as is (see the trade-offs below), so restrict the tunnel to the one route Slack needs. Save this traffic policy to a file:
+
+```yaml
+on_http_request:
+  - expressions:
+      - "req.url.path != '/api/slack/interactions'"
+    actions:
+      - type: deny
+        config:
+          status_code: 404
+```
+
+and start the tunnel with:
+
+```bash
+ngrok http 3000 --traffic-policy-file <file>
+```
+
+This needs a recent ngrok: version 3.3.1 does not have `--traffic-policy-file`.
 
 ### Run the behavior checks
 
