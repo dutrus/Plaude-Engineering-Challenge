@@ -69,7 +69,7 @@ export const copy = {
   fieldReason: "Reason",
   noAmount: "Not given",
   noOrder: "Not given",
-  slackChannel: "Sent to #refund-approvals",
+  slackChannel: "Sent to Slack",
   slackApprove: "Approve",
   slackReject: "Reject",
   slackNote:
