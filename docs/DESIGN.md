@@ -154,6 +154,8 @@ If someone edits or deletes a line, the following hashes stop matching and you c
 
 **Why.** The route is public, because Slack has to be able to call it. Without the signature, anyone could send a fake "approved". Without the list, anyone in the workspace could approve. The evals send it signed clicks the way Slack signs them, and `evals:modes` runs the whole app against a fake Slack server. There, a wrong signature, a signature older than 5 minutes and a signed click from a user outside the list are all sent while a refund waits, and none of them resumes the hook: only the real approver's click does. With the signature check broken on purpose, that test fails.
 
+**Tested with real Slack on November 6, 2026.** A $2,000 refund on order #3301 asked for two approvers. Two different Slack accounts approved one after the other, told apart by `user.id`, and only then was the refund issued. The Slack app had only the `chat:write` scope, interactivity reached `/api/slack/interactions` over HTTP, and the tunnel was ngrok with a traffic policy that let only that route through and answered 404 to everything else. The run used a real model. Not covered by that test: the constant-time signature comparison, the evals against a real model after the security fixes, and more than one Slack workspace.
+
 **The approval token stays out of the customer's browser.** The events the screen receives carry an opaque reference that cannot answer anything. The token itself goes to the screen only while the in-app approve buttons are on, in local development without Slack; with Slack connected, or in a production build, it goes only to Slack and `/api/mock-decision` answers 403.
 
 **The in-app approve buttons** exist only for the local demo: with `npm run dev` and no Slack configured, and they require a name so two anonymous clicks do not count as two people. In a production build they do not exist at all. Slack is the real path.
@@ -297,8 +299,9 @@ The second review found no critical problem. What I did not fix is listed in the
 ## 7. What is not done or not proven
 
 - **No customer login, and orders have no owner.** The customer id comes from the browser. Anyone can ask for a refund on any order number. Fine for a demo with fake orders, wrong for production.
-- **Slack with a real workspace.** Tested with signed payloads and a fake Slack server, not end to end against Slack itself.
-- **A real model after the security changes.** The checks pass with the demo brain. A run with a real key is still to be repeated and its results documented as they are, including failures.
+- **Slack beyond one workspace.** Tested end to end with a real Slack workspace on November 6, 2026 (see section 3.7), but with a single workspace only.
+- **Constant-time signature comparison.** The code compares the Slack signature in constant time, but no test checks that.
+- **A real model after the security changes.** The checks pass with the demo brain. The real Slack test on November 6, 2026 used a real model, but neither `verify-live.sh` nor the evals were run against a real model after the batches of section 6. That run is still to be done and its results documented as they are, including failures.
 - **Languages.** Tested in English and Spanish with the demo brain, which always answers in English; the suites also send it requests in five more languages to check the money rules. Answering in the customer's language depends on the real model and is not verified yet.
 - **The lock lives in one process's memory.** With several instances, two could pay the same order at once. The fix is a unique constraint per order in a database.
 - **Rate limits and the model budget live in memory.** They reset on restart, and the client address comes from `X-Forwarded-For`, which can be forged without a trusted proxy in front.

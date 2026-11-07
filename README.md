@@ -84,6 +84,8 @@ All of these run against the live app. The rules are checked with any brain. Eac
 
 The counts are from the last run of `npm run evals:offline`.
 
+**Real Slack, tested on November 6, 2026.** A $2,000 refund on order #3301 asked for two approvers. Two different Slack accounts approved one after the other, told apart by `user.id`, and only then was the refund issued. The Slack app had only the `chat:write` scope, interactivity reached `/api/slack/interactions` over HTTP, and the ngrok tunnel had a traffic policy that let only that route through and answered 404 to everything else (see [Connect Slack](#connect-slack)). The run used a real model. Still not tested: that the signature comparison takes constant time, a run of the evals (or `verify-live.sh`) against a real model after the security fix batches, and more than one Slack workspace.
+
 `bash evals/tools/verify-live.sh --use-quota` runs the false-claim checks against a real model. `evals/tools/collect-wording.mjs` saves what the model really says and scores the detector against it.
 
 With a real model the evals pace themselves to fit free tiers: one run every 30 seconds, roughly 10 model calls per minute with peaks of about 14, so `npm run evals` takes around 20 minutes. Set `EVAL_RUN_INTERVAL_MS` to change it (`0` for a paid plan). If the provider answers with a rate limit or overload, the check waits and starts over, up to 4 attempts. If it is still busy the suite stops with exit code 2 and says so, because a provider limit is not a failed check. `EVAL_ONLY=<regex>` runs only the matching checks of `npm run evals`, which saves quota when rerunning a failure.

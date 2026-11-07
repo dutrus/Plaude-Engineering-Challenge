@@ -33,6 +33,8 @@ Nothing here describes how to exploit anything. Each finding is described as the
 
 Every control above has a check in the evals (`evals/attacks.mjs`, `evals/modes.mjs` and the others), and all of them run on the demo brain with `npm run evals:offline`. The checks for the fixes were written to fail before the fix and pass after it. The Slack route's signature, time window and allowlist were in the code from the start; their check came later (a wrong signature, an old timestamp and a user off the list, sent while a refund waits, never resume it) and was shown to fail with the signature check broken on purpose. That the signature comparison takes constant time is not tested.
 
+On November 6, 2026 the Slack path was tested end to end with a real Slack workspace: a $2,000 refund on order #3301 needed two approvers, two different Slack accounts (told apart by `user.id`) approved it, and only then was the refund issued. The Slack app had only the `chat:write` scope, interactivity reached `/api/slack/interactions` over HTTP, and the ngrok tunnel had a traffic policy that let only that route through and answered 404 to everything else. Still not tested: the constant-time signature comparison, the evals and `verify-live.sh` against a real model after the fix batches, and more than one Slack workspace (the test used a single one).
+
 ## Findings
 
 Commits: `44f4072` per-order counting and input validation, `51dce47` per-order lock, `6f164e6` lock tests, `aa9a674` approvals, audit access and Slack text, `9fdf1da` test-only switches, `14a00c6` rejections, request limits and CSV, `d3f2f40` second-review fixes, `af9d68f` test orders behind `EVAL_FIXTURES`.
