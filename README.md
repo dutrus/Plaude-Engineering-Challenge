@@ -144,7 +144,7 @@ Gemini is the no-cost way to try a real model. Two things to know about its free
 
 ### Connect Slack
 
-1. **Create the app** at api.slack.com/apps in a workspace you control.
+1. **Create the app** at api.slack.com/apps in a workspace you control. The quickest way is "From a manifest" with [`docs/slack-app-manifest.json`](docs/slack-app-manifest.json): replace the placeholder Request URL with your own before you paste it. Or set it up by hand as below.
 2. **Scopes.** Add the `chat:write` bot scope and nothing else. Install the app and copy the bot token.
 3. **Socket Mode off.** If Socket Mode is on, Slack ignores the Request URL and the clicks never reach the app. Turning it off also switches Interactivity to Off, so turn Interactivity back on afterwards.
 4. **Interactivity on**, with the Request URL `https://<your-domain>/api/slack/interactions`. No event subscriptions are needed.
