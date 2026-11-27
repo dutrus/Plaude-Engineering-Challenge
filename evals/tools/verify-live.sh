@@ -20,7 +20,7 @@ start_app() {
   SLACK_BOT_TOKEN="" SLACK_CHANNEL_ID="" SLACK_API_URL="" \
     SLACK_SIGNING_SECRET="$EVAL_SLACK_SECRET" SLACK_APPROVER_IDS="$EVAL_SLACK_APPROVERS" \
     EVAL_FIXTURES=1 AUDIT_LOG_PATH="$(native_path "$OUT/audit-$1.jsonl")" npx next dev -p "$PORT" > "$OUT/dev-$1.log" 2>&1 &
-  wait_for_app
+  wait_for_app || exit 1
 }
 stop_on_quota() {
   [ "$1" = 2 ] && { echo "Quota ran out during $2. The rest did not run."; exit 2; }
