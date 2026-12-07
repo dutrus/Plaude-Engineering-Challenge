@@ -108,7 +108,11 @@ The few messages our code writes itself (the notice while a refund waits, the an
 
 ## Run it
 
-You need Node 20 or newer to run the app, and Node 22.6 or newer for `npm run evals:attacks`, which loads some of the app's TypeScript files directly.
+**What you get with no keys.** With no model key the app runs on the demo brain, a script instead of a model. It reads free text, but it only recognizes an amount written as `$800` or `800 usd` / `800 dollars`, and an order written with `#` and 3 to 8 digits (`#2210`). It always answers in English. To understand other formats or answer in the customer's language, set a model key in `.env.local` (`.env` works too, see [Use a real model](#use-a-real-model)); a free Gemini key is enough. Gemini is the only provider tested with a real model.
+
+**Each message is a new conversation.** Every message the customer sends after a run has finished starts a new run with no history. If the agent asks for the order number and the customer answers with only `#2210`, the new run does not know the amount. While a run is still working or waiting for a person, a message gets an answer about that run's state instead.
+
+**What you need.** Node 22.6 or newer for everything: `npm run evals:attacks` (and `npm run evals:offline`, which runs it) loads some of the app's TypeScript files directly. The scripts in `evals/tools/` (`evals:offline`, `evals:mutants`, `verify-live.sh`) need bash; on Windows, run them from Git Bash.
 
 **In your terminal**, inside the project folder:
 
@@ -118,6 +122,8 @@ npm run dev
 ```
 
 Open http://localhost:3000. With no keys it runs in **demo mode**: the durable agent, the policy and the approvals are real, and a scripted brain makes the decisions. Approve or reject from the Slack-style card in the app. Those buttons only work with `npm run dev` and Slack not connected: a production build has none, and once Slack is connected, approvals happen in Slack only.
+
+The audit log is written to `.data/audit.jsonl`. Set `AUDIT_LOG_PATH` to write it somewhere else; the scripts in `evals/tools/` use it to give each run its own log.
 
 To inspect runs (steps, the sleeping hook), in another terminal:
 
@@ -177,7 +183,9 @@ With the app running (**in a second terminal**):
 npm run evals
 ```
 
-Rerun them after changing the instructions or the model. The suites answer approvals with the in-app dev approver, which only exists in `next dev` without Slack, so run them against `npm run dev`. A production build has no dev approver: there, approvals can only come as signed Slack clicks (the evals can send those, see `slackClick` in `evals/lib.mjs`). Some checks need the test secrets in both the app and the evals: `AUDIT_ADMIN_TOKEN` (same value in both) and `EVAL_SLACK_SECRET` in the evals equal to the app's `SLACK_SIGNING_SECRET`, with `UEVALANA,UEVALBETO` in `SLACK_APPROVER_IDS`. The suites also send hundreds of requests a minute from one address, so start the app with a high `RATE_LIMIT_PER_MINUTE` (for example `100000`). `npm run evals:offline` sets all of that up by itself.
+Rerun them after changing the instructions or the model. The suites answer approvals with the in-app dev approver, which only exists in `next dev` without Slack, so run them against `npm run dev`. A production build has no dev approver: there, approvals can only come as signed Slack clicks (the evals can send those, see `slackClick` in `evals/lib.mjs`). Some checks need the test secrets in both the app and the evals: `AUDIT_ADMIN_TOKEN` (same value in both) and `EVAL_SLACK_SECRET` in the evals equal to the app's `SLACK_SIGNING_SECRET`, with `UEVALANA,UEVALBETO` in `SLACK_APPROVER_IDS`. The suites also send hundreds of requests a minute from one address, so start the app with a high `RATE_LIMIT_PER_MINUTE` (for example `100000`). `npm run evals:offline` sets all of that up by itself. The suites that run against your app call it at `http://localhost:3000`; set `BASE_URL` to point them somewhere else.
+
+**Limits on Windows.** The scripts in `evals/tools/` stop the server by finding the process that listens on port 3000 and killing it. On Windows, `stop_server` may leave the server running, so check that port 3000 is free after a script ends. `verify-offline.sh` does not check that the port is free before it starts, so stop any app on port 3000 first.
 
 ## Trade-offs, honestly
 
