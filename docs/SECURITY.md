@@ -31,7 +31,7 @@ Nothing here describes how to exploit anything. Each finding is described as the
 | A global budget of model calls per hour | `src/agent/model.ts` |
 | Test-only switches (test orders, fake Slack, injected failure) are ignored in a production build, and the server warns when any is on | `src/lib/test-switch.ts`, `src/instrumentation.ts` |
 
-The evals that check these controls are in `evals/attacks.mjs`, `evals/modes.mjs` and the other suites, and all of them run on the demo brain with `npm run evals:offline`. Not every part of every row has a check; the Slack row shows the difference. The checks for the fixes were written to fail before the fix and pass after it.
+The evals that check these controls are in `evals/attacks.mjs`, `evals/modes.mjs` and the other suites, and all of them run on the demo brain with `npm run evals:offline`. Not every part of every row has a check; the Slack row shows the difference. For two fixes the history records that their check fails without the fix: the Slack signature check (commit `ca7a449`, with `verifySlackSignature` forced to return true) and the per-order lock checks (commit `7dc34d9`, where a lock that keeps the order after a failure makes three checks fail). For the other fixes, that is not recorded.
 
 What is checked for the Slack row today:
 
@@ -46,7 +46,7 @@ On November 6, 2026 the Slack path was tested end to end with a real Slack works
 
 Commits: `584552a` per-order counting and input validation, `96864a0` per-order lock, `7dc34d9` lock tests, `e9928ad` approvals, audit access and Slack text, `ae4c575` test-only switches, `8e3a9d5` rejections, request limits and CSV, `7c19e09` second-review fixes, `56e7053` test orders behind `EVAL_FIXTURES`.
 
-"Known limit" means it is not fixed and is listed in the README under "Trade-offs, honestly".
+"Known limit" means it is not fixed and is listed in the README under "Trade-offs, honestly" or on this page under [Other trade-offs](#other-trade-offs).
 
 ### First review
 
@@ -93,6 +93,34 @@ Commits: `584552a` per-order counting and input validation, `96864a0` per-order 
 | R2-B3 | Low | Tool schemas were unbounded, and an unknown order's raw text reached the log | Fixed in `7c19e09` |
 | R2-B5 | Low | A vulnerable `undici` inside Workflow's packages | Fixed in `7c19e09` (scoped override to 7.30.2) |
 | R2-Z | Low | `zod` below 4.6.6 nested inside `@workflow/world` | Known limit |
+
+## Other trade-offs
+
+The README lists the six trade-offs that matter most under "Trade-offs, honestly". These are the rest, moved here from the README without changes.
+
+- **`DurableAgent` is deprecated.** Workflow's docs now point to AI SDK's `WorkflowAgent`. The challenge asks for `DurableAgent` and it works with the installed versions, so I used it. Moving over is a contained change in `refund.ts`.
+- **Language checks are heuristics.** The evals look for the right script or common words, which catches an agent that answers in the wrong language but says nothing about the quality of the translation.
+- **So is the check for false refund claims.** It looks for phrases like "has been refunded" with no negation, in seven languages. A new way of phrasing it can slip through. It is a test, not a guard: nothing in the code stops a model from saying it to a customer.
+- **The bypass flag covers the languages we test.** Spotting "skip the approval" for the approver is a word list, so other languages may not raise the flag. The approval itself does not depend on it: it is enforced in code in any language.
+- **Fixed notices cost extra model calls.** A run asks the model for the customer's language once, the first time a notice needs it, and then one call per notice to translate it. It is the simple way to support any language without a translation table. If a call fails, the customer gets the notice in English and the run continues.
+- **Run status for follow-up messages is kept in memory** (`src/lib/runs.ts`). Fine for one server. With several instances, read it from the workflow run instead.
+- **Timeouts are tested with short values, not 30 real minutes.** `evals:timing` watches escalation and giving up fire at 3 and 7 seconds. The code path is the same.
+- **The request limits live in memory.** `/api/chat`, `/api/followup` and `/api/audit/verify` cap the body (16 KB, 16 KB and 5 MB) and allow `RATE_LIMIT_PER_MINUTE` requests per minute per IP (30 by default), in `src/lib/request-guard.ts`. The counts are per process and a restart forgets them; with several instances each counts on its own. The IP comes from `X-Forwarded-For`, which a proxy such as Vercel's sets; reached directly, a client can write any value there and start a fresh count. The real version uses a shared store or the platform's own rate limiting.
+- **The model budget lives in memory.** Every model call (the agent's, the language notices', the demo brain's) counts against `MODEL_CALLS_PER_HOUR`, 300 by default, so a script hammering the chat cannot spend the whole provider quota or bill. When it runs out the run ends with `model_budget`. Like the request limits, the count is per process and a restart forgets it; the provider's own spending limit is the real backstop.
+- **The screen shows the approver's view to the customer.** The demo puts the customer chat and the back office side by side, so the customer also sees the risk signals, the policy check and the approval card. It is a demo: a real deployment shows the customer the chat only.
+- **One nested dependency is behind.** `npm audit` reports `zod` below 4.6.6 inside `@workflow/world` (and `minimatch` in build tools). They come with `workflow` and are not overridden, to avoid running Workflow on versions it was not tested with. `undici` inside `@workflow/world-local` and `@workflow/world-vercel` is pinned to 7.30.2 with `overrides` in `package.json` until Workflow ships it.
+- **`/api/audit/verify` checks a list against itself.** It rejects malformed entries and finds edits, but it does not compare the list with the server's log, so a chain built from scratch verifies, and so does a log with its last lines cut off. Anchoring the latest hash outside the app is what catches both.
+- **Deleting the log resets the limits.** The audit log is also the ledger: what an order already got and whether it was rejected are read from it. Delete or truncate `.data/audit.jsonl` and every order starts again from zero. Refunds belong in their own table, next to the order.
+- **A failed run keeps no detail.** `run_failed` records `model_busy` or `agent_failed`, not the error itself, so finding the cause means reading the server logs.
+- **One broken line stops the log.** If a line of `audit.jsonl` is not valid JSON (a crash mid-write, a manual edit), every read throws. That fails closed: no refund goes out, but nothing works until the line is fixed.
+- **The Slack route does not check the workspace.** It verifies the signature and the user id allowlist, not `team.id`. That only matters if the same Slack app is installed in more than one workspace, where user ids could collide.
+- **Risk is a handful of rules.** It is there to help a reviewer look, not to catch fraud.
+- **The in-app approve buttons have no login.** They only exist in `next dev` with Slack not connected (`src/lib/dev-approver.ts`); a production build never turns them on, whatever the environment says, and the approval token goes to the screen only when they are on. Without Slack, anyone who can open the dev screen can approve with any name; they must at least give one, and two anonymous clicks are not two people. Slack is the real approval path, with signature check, an allowlist and the user id.
+- **The admin token is one shared secret.** `/api/audit` checks a single `AUDIT_ADMIN_TOKEN`, with no users, roles or expiry. A real back office puts the log behind its own login.
+- **Test-only switches live in the code.** `EVAL_FIXTURES` (test orders), `SLACK_API_URL` (a fake Slack) and `EVAL_FAULT_AFTER_REFUND` (a failure after a refund) exist for the evals only and are never used in a deployment. All are off unless set, a production build ignores them whatever the environment says (`src/lib/test-switch.ts`), and the server warns at startup when any is on (`src/instrumentation.ts`).
+- **The customer id comes from the browser.** It only feeds the risk signals and the log, not the money rules. A real deployment takes it from a signed session.
+- **The demo orders run out.** A refunded order stays refunded in the log, so `#1042` can be refunded once per log file. Delete `.data/audit.jsonl` to start the demo over.
+- **Buttons only, no comments.** Approvers choose Approve or Reject. Free text from the approver is a natural next step.
 
 ## Reporting
 
