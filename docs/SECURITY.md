@@ -1,6 +1,6 @@
 # Security
 
-Refund Desk moves money on behalf of an AI agent, so the design starts from one question: what does it take to get a refund out without a valid human approval, or to hide that it happened? This page sums up the threat model, the controls in the code, and what two security reviews found and where each finding stands.
+Refund Desk moves money on behalf of an AI agent, so the design starts from one question: what does it take to get a refund out without a valid human approval, or to hide that it happened? This page sums up the threat model, the controls in the code, and what two security reviews found and where each finding stands. The title of commit `7c19e09` says "third review"; the fixes in it are the second review's findings, listed in the second table below.
 
 Nothing here describes how to exploit anything. Each finding is described as the weakness it was, and the fix or the limit that remains.
 
@@ -40,7 +40,7 @@ What is checked for the Slack row today:
 
 Not checked: that the signature comparison takes constant time, and a timestamp more than 5 minutes in the future (the code refuses both directions, the eval only sends an old one). The signature, window and allowlist were in the code from the start; their check came later, in commit `ca7a449`, whose message records that it failed with `verifySlackSignature` forced to return true. That was a one-off run: it is not one of the mutants in `npm run evals:mutants`.
 
-On November 6, 2026 the Slack path was tested end to end with a real Slack workspace: a $2,000 refund on order #3301 needed two approvers, two different Slack accounts (told apart by `user.id`) approved it, and only then was the refund issued. The Slack app had only the `chat:write` scope, interactivity reached `/api/slack/interactions` over HTTP, and the ngrok tunnel had a traffic policy that let only that route through and answered 404 to everything else. Still not tested: the constant-time signature comparison, the evals and `verify-live.sh` against a real model after the fix batches, and more than one Slack workspace (the test used a single one).
+On November 6, 2026 the Slack path was tested end to end with a real Slack workspace: a $2,000 refund on order #3301 needed two approvers, two different Slack accounts (told apart by `user.id`) approved it, and only then was the refund issued. The Slack app had only the `chat:write` scope, interactivity reached `/api/slack/interactions` over HTTP, and the ngrok tunnel had a traffic policy that let only that route through and answered 404 to everything else. It was tested by hand again on December 7, 2026. Both runs, and what is still not tested (among them the constant-time signature comparison and more than one Slack workspace), are in `docs/VERIFICATION.md`.
 
 ## Findings
 
