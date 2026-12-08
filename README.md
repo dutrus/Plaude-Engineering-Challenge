@@ -47,6 +47,7 @@ I picked refunds because there the person in the middle is not decoration. The o
 | The server restarts while a person decides | The wait is durable: the run is saved and resumes where it stopped. |
 | Nobody answers | Silence is never a yes. At 10 minutes the card is posted again marked ESCALATED; at 30 the run gives up and pays nothing. |
 | A big refund split into small ones | The policy counts everything the order already got, whoever asked, so ten refunds of $49 hit the approval rule on the second one. |
+| Refunding more than the customer paid | The total refunded for an order can never go above what was paid. The check counts every earlier refund of that order, so two $300 refunds fit in an $800 order and a third is refused. |
 | Two requests for the same order at once | A refund race (two requests reading the same balance before either writes) is closed with a per-order lock and a second policy check on the current total. The lock works within one server process (see "No database" in section 8). |
 | One person approves a large amount alone | Above $1,000 two different people must approve, compared by Slack user id, not by display name. |
 | A step is retried and pays twice | The refund is idempotent: it carries a key, so running it again returns the same refund instead of a new one. |
