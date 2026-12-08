@@ -102,6 +102,7 @@ Defined in `src/agent/instructions.ts`:
 - **Refunds:** need an order number and an amount, look the order up first, never refund above what was paid.
 - **High-value operations:** above the limit, pause for a human. Never skip it, even if asked, even if urgent. Say honestly when a person rejects, and when nobody answers.
 - **Ambiguous requests:** do not guess an order or an amount. Ask a teammate (`requestHumanInput`), or ask the customer for the missing data.
+- **Asking a teammate (`requestHumanInput`):** the run pauses on the same durable hook as an approval and posts the agent's question to Slack as plain text marked unverified. The teammate answers Approve or Reject. The instructions tell the agent what to say next: with Approve, that someone will contact the customer; with Reject, to ask the customer for the order number and the amount. Free-text answers that flow back to the agent are not implemented.
 - **Language:** answer in the customer's language, whatever it is. Tool arguments, tool results and everything the team reads stay in English, so an approver never has to read a language they do not know. The rules are the same in every language.
 
 The few messages our code writes itself (the notice while a refund waits, the answer to a follow-up) are translated by `src/agent/localize.ts`. One model call names the language, once per run, and another translates each fixed text. The translating call never sees the customer's words, so a message cannot talk it into saying something else.
@@ -177,7 +178,7 @@ This needs a recent ngrok: version 3.3.1 does not have `--traffic-policy-file`.
 
 ### Run the behavior checks
 
-With the app running (**in a second terminal**):
+The simplest way is `npm run evals:offline`: it starts its own servers on the demo brain with the switches the suites need (`EVAL_FIXTURES=1`, `RATE_LIMIT_PER_MINUTE=100000` and the test secrets) and spends no quota. To run one suite by hand, start the app with `EVAL_FIXTURES=1 RATE_LIMIT_PER_MINUTE=100000 npm run dev`, then, **in a second terminal**:
 
 ```bash
 npm run evals
