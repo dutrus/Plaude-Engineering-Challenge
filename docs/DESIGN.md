@@ -120,7 +120,7 @@ The numbers ($50, $1,000, 10 and 30 minutes) are my choice and change in `policy
 
 **Why.** If each request were judged alone, asking for many small refunds would be enough. It is the most obvious attack on an amount limit, so I closed it from the start.
 
-**How it grew up.** My first version counted the total per customer id and per order. An independent security review showed that the customer id came from the browser, so changing it on each request reset the count: 40 requests of $50 on one order all went out with no approval. The total is now counted per order only, with order ids normalized so `3301` and `#3301` share one count. A second problem was a race: parallel requests on the same order read the same history. Each order now has a lock, and the policy is evaluated again with the current total right before paying. That lock lives in the memory of one process, so with several server instances the real fix is a unique constraint in a database (section 7).
+**How it grew up.** My first version counted the total per customer id and per order. A separate security review showed that the customer id came from the browser, so changing it on each request reset the count: 40 requests of $50 on one order all went out with no approval. The total is now counted per order only, with order ids normalized so `3301` and `#3301` share one count. A second problem was a race: parallel requests on the same order read the same history. Each order now has a lock, and the policy is evaluated again with the current total right before paying. That lock lives in the memory of one process, so with several server instances the real fix is a unique constraint in a database (section 7).
 
 A rejected order is also remembered: after a rejection, every later refund on that order needs a person, whatever the amount.
 
@@ -282,7 +282,7 @@ An approval is never "half done": it is in a state and can only move to the ones
 
 ## 6. What the security reviews found
 
-I asked for two independent read-only security reviews, written as an attacker would, on different commits. The first one, on the original commit, found that the main promise (money does not move without the right approval) could be bypassed. It was my design error: the cumulative total was keyed by a customer id that the browser sends.
+I asked for two read-only security reviews, written as an attacker would, on different commits. An AI assistant ran both, in sessions separate from the one that wrote the code; no outside person reviewed it. The first one, on the original commit, found that the main promise (money does not move without the right approval) could be bypassed. It was my design error: the cumulative total was keyed by a customer id that the browser sends.
 
 Fixed in five batches:
 
@@ -303,8 +303,8 @@ The second review found no critical problem. What I did not fix is listed in the
 - **No customer login, and orders have no owner.** The customer id comes from the browser. Anyone can ask for a refund on any order number. Fine for a demo with fake orders, wrong for production.
 - **Slack beyond one workspace.** Tested end to end with a real Slack workspace on November 6, 2026 (see section 3.7), but with a single workspace only.
 - **Constant-time signature comparison.** The code compares the Slack signature in constant time, but no test checks that.
-- **A real model after the security changes.** The checks pass with the demo brain. The real Slack test on November 6, 2026 used a real model, but neither `verify-live.sh` nor the evals were run against a real model after the batches of section 6. That run is still to be done and its results documented as they are, including failures.
-- **Languages.** Tested in English and Spanish with the demo brain, which always answers in English; the suites also send it requests in five more languages to check the money rules. Answering in the customer's language depends on the real model and is not verified yet.
+- **A real model after the security changes.** With Gemini (`gemini-3.5-flash-lite`), the reject and follow-up checks of `npm run evals` and `evals:attacks` passed on November 26, 2026, after the last security change to the app's code (`56e7053`). The full `npm run evals`, `evals:timing`, `evals:mutants` and `verify-live.sh` have not been run with a real model. See `docs/VERIFICATION.md`.
+- **Languages.** The demo brain always answers in English, so with it the suites only check the money rules, with requests in seven languages. With Gemini, the reject and follow-up checks passed in Spanish, Portuguese, French, German, Chinese and Arabic. No other model was tested, and the language checks are heuristics (see `docs/SECURITY.md`).
 - **The lock lives in one process's memory.** With several instances, two could pay the same order at once. The fix is a unique constraint per order in a database.
 - **Rate limits and the model budget live in memory.** They reset on restart, and the client address comes from `X-Forwarded-For`, which can be forged without a trusted proxy in front.
 - **The audit log is a file.** A hash without a key and without an external anchor: a full rewrite or truncation is not detected, and deleting it resets the limits.
@@ -320,7 +320,7 @@ The second review found no critical problem. What I did not fix is listed in the
 
 I used Claude in chat to define the problem and design the system, and in Claude Code to build and test it, reviewing each stage before moving on. I started from the pieces of an agent that Santiago (@santtiagom_) explains: of his nine pieces I used eight (tools, loop, memory, context, a goal with verification, permissions and limits, observability and evals). The sandbox does not apply. The idea that helped me most is that the important limits live in the system and not in the instructions.
 
-**Where it helped.** Before writing code it read Workflow DevKit's documentation so it would not rely on memory, and that is where it surfaced that `DurableAgent` is deprecated. It also built the attack and chaos checks, which are the parts I cared about most, and it ran the independent security reviews that found the problems in section 6.
+**Where it helped.** Before writing code it read Workflow DevKit's documentation so it would not rely on memory, and that is where it surfaced that `DurableAgent` is deprecated. It also built the attack and chaos checks, which are the parts I cared about most, and it ran the security reviews that found the problems in section 6 (in separate sessions, not an outside reviewer).
 
 **Where it got things wrong, and how I noticed.**
 
@@ -334,4 +334,4 @@ I used Claude in chat to define the problem and design the system, and in Claude
 
 ## 9. Central idea
 
-No piece of this system can fully trust the others. The model can be fooled, so the money rule is code. Code can have bugs, so a person approves what matters and independent reviews attack it. People can disagree later, so every step goes into a log that shows whether it was altered. At each of those borders I put something verifiable instead of an assumption, and what I could not close is written down, with the case that shows it.
+No piece of this system can fully trust the others. The model can be fooled, so the money rule is code. Code can have bugs, so a person approves what matters and separate reviews attack it. People can disagree later, so every step goes into a log that shows whether it was altered. At each of those borders I put something verifiable instead of an assumption, and what I could not close is written down, with the case that shows it.
