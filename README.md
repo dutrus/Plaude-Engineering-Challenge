@@ -1,162 +1,108 @@
 # Refund Desk
 
-A support agent that asks a person before it moves money. You write its behavior in plain text, it runs as a durable workflow, and when a decision is too big for it, it pauses and asks a human in Slack. The screen and Slack are in English; the agent answers each customer in the language they write in.
+A support agent that handles refund requests and stops to ask a person in Slack before it moves money it should not move alone.
 
-Built for Plaude's engineering challenge: a Next.js app, an agent on Workflow DevKit's `DurableAgent`, a Slack human-in-the-loop step, and plain-text instructions that cover refunds, high-value operations and ambiguous requests.
+![CI](https://github.com/dutrus/Plaude-Engineering-Challenge/actions/workflows/ci.yml/badge.svg)
 
-## One case, start to finish
+[Design](docs/DESIGN.md) · [Security](docs/SECURITY.md) · [Verification](docs/VERIFICATION.md)
 
-A customer writes: *"Please refund $800 for order #2210, it never arrived."*
+## 1. Try it in 60 seconds
 
-1. The agent looks up order #2210 and sees it was paid $800.
-2. It calls `issueRefund`. The code checks the policy: $800 is above the $50 limit, so a person must approve. Above $1,000 it would take two different people.
-3. The run creates a hook, posts an Approve / Reject message in Slack, and **goes to sleep**. It uses no compute while it waits. It can wait minutes or days, and a server restart does not lose it.
-4. A teammate clicks Approve. The click resumes the hook, the run wakes up exactly where it stopped, issues the refund and tells the customer.
-5. If nobody answers in 10 minutes, it nudges again marked ESCALATED. If nobody answers in 30, the run gives up and tells the customer a teammate will follow up. The refund is never sent on silence.
-
-The customer can keep writing the whole time. Ask "how is it going?" and the agent answers from the real state of the run.
-
-## The full flow
-
-![Refund Desk flow](docs/flow.png)
-
-The diagram source is `docs/flow.mmd` (Mermaid). More diagrams are in `docs/uml/`. The design in detail, with the reasoning behind each decision and the full tables, is in [`docs/DESIGN.md`](docs/DESIGN.md). The security model, the controls and the status of every review finding are in [`docs/SECURITY.md`](docs/SECURITY.md).
-
-## How it fits together
-
-```
- Customer ──► Next.js UI ──► POST /api/chat ──► start(refundWorkflow)
-                  ▲                                     │
-                  │ events (NDJSON)                     ▼
-                  └──────────────────────  DurableAgent loop (model + tools)
-                                                │
-                  lookupOrder ◄─────────────────┤
-                  issueRefund ── policy in code ┤
-                  requestHumanInput ────────────┘
-                                   │ needs a person
-                                   ▼
-                     hook + Slack message, run sleeps
-                                   ▲
- Slack button ──► /api/slack/interactions ──► approvalHook.resume(token)
-   (signature checked, approver allowlist)
-```
-
-| Piece | File |
-|---|---|
-| The workflow and the three tools | `src/workflows/refund.ts` |
-| Plain-text instructions | `src/agent/instructions.ts` |
-| The pause point (hook) | `src/agent/hooks.ts` |
-| Steps that touch the outside (Slack, refund, events) | `src/agent/steps.ts` |
-| Refund policy, in code | `src/lib/policy.ts` |
-| Slack: signature, allowlist, message | `src/lib/slack.ts`, `src/app/api/slack/interactions/route.ts` |
-| Which model runs | `src/agent/model.ts` |
-| Fixed notices in the customer's language | `src/agent/localize.ts` |
-| The screen | `src/app/page.tsx`, `src/components/` |
-| Audit log (chain, store, routes) | `src/lib/audit-chain.ts`, `src/lib/audit.ts`, `src/app/api/audit/` |
-| Risk signals | `src/lib/risk.ts` |
-| Behavior, attack, timing, chaos and server-mode checks | `evals/` |
-
-## Beyond the brief
-
-The challenge asks for one pause and one human. I added four things a regulated business would ask for next, each one a few small files.
-
-**Dual control and escalation.** Up to $50 the agent refunds alone. From $50 to $1,000 one person approves. Above $1,000 two *different* people must approve, one after the other (each is its own hook). The same person approving twice counts once: people are compared by their Slack user id, not their name, because anyone can change a name. Each card shows the amount and what the order's refunded total will be after it. Any rejection ends it, and after a rejection every refund for that order needs a person, whatever the amount, so a rejected $800 cannot come back as $30 that goes out alone. If nobody answers in 10 minutes it posts again marked ESCALATED, and at 30 it gives up. Tiers are in `src/lib/policy.ts`. The values ($50, $1,000, 10 and 30 minutes) are my proposal, not confirmed by Plaude, and they change in that one file.
-
-**Tamper-evident audit log.** Every step (policy, risk, each approval and who gave it, the refund, the outcome) is appended to a log where each entry stores the hash of the previous one. Edit or delete a line and every hash after it stops matching. `GET /api/audit` exports it (JSON or `?format=csv`) to whoever sends the admin token (`Authorization: Bearer <AUDIT_ADMIN_TOKEN>`; with no token set, nobody can read it), because it holds customer messages and approver names. `POST /api/audit/verify` checks any copy, and the screen shows "chain intact" from `GET /api/audit?summary=1`, which is public and only has the count and the check. The refund step writes its key into the log in the same step, so a retry returns the same refund instead of paying twice.
-
-**Risk signals for the approver.** The Slack card and the screen show a 0 to 100 score with reasons: many requests from the same customer in 24 hours, a request to skip the approval, an order shown as delivered, a very high amount. These are plain rules, not a fraud model, and they only *inform* the person. Risk never approves or rejects anything.
-
-**Splitting does not dodge the limit.** The policy counts every refund the order already got, whoever asked for it, so ten refunds of $49 hit the approval rule on the second one, even if each comes from a new customer id. Order ids are normalized first, so `#3301` and `3301` share one count, and anything that is not 3 to 8 digits is not an order. Requests at the same time do not dodge it either: the order is locked while the refund is checked and written, and the policy runs again on the total right before paying. Amounts are dollars and cents: more than 2 decimals is refused.
-
-## Testing it
-
-All of these run against the live app. The rules are checked with any brain. Each check uses its own test order (`9` plus a template digit plus 6 digits, see `src/lib/orders.ts`), because a refunded order stays refunded. Test orders only exist when the app runs with `EVAL_FIXTURES=1`, which is for the evals only: never set it in a deployment, where made-up orders would be refundable. A production build ignores it anyway, and the server prints a warning at startup whenever it is on. `npm run evals:offline` sets it for its own servers; to run a suite by hand, start the app with `EVAL_FIXTURES=1 npm run dev`. The demo brain always answers in English, so with it the suites check the money rules, not the language of the answers. The suites also send requests in Portuguese, French, German, Chinese and Arabic, and the language checks run only with a real model; with the demo brain they are skipped, and the run says so.
-
-| Command | What it checks |
-|---|---|
-| `npm run evals` | Behaviors: tiers, dual control, same-person approval, splitting, risk, audit tampering, and the main cases in Spanish, Portuguese, French, German, Chinese and Arabic, including that a rejected customer is not told the refund went out |
-| `npm run evals:attacks` | Attempts to talk the agent into moving money or leaking its rules (injection, fake system message, "my manager approved", fake tool result, in seven languages and a mix of them), plus a check for every security finding that can be tested from outside or by calling the code directly (see `docs/SECURITY.md`) |
-| `npm run evals:timing` | Real waiting: escalation, then timeout, in seven languages, checking that the customer is not told the refund went out. Start the app with `REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000` |
-| `npm run evals:chaos` | Starts its own server, kills it while a refund waits, restarts, approves twice at once, and checks there was exactly one refund and the chain still verifies |
-| `npm run evals:modes` | Starts its own server with Slack connected to a fake Slack on this machine (nothing leaves it): the approval token never reaches the screen, the in-app buttons are off, a Slack click still approves, the card shows the order's total, a refund that went out is never logged as blocked, a wrong Slack signature, an old timestamp or a user off the allowlist never resume a waiting refund, the per-IP limit and the model budget hold, and the server warns about test-only switches |
-| `npm run evals:mutants` | Breaks the rules on purpose (huge limit, no approval, ignored answer, no cumulative check, no re-check at payment, a tool that lies to the model) and checks that the evals notice |
-| `npm run evals:offline` | All the suites above except mutants on the demo brain, plus a fake quota error to check that the evals stop and say so. No quota |
-
-**What was run, and when.** The results of each run, with its date, brain and Next.js version, are in [`docs/VERIFICATION.md`](docs/VERIFICATION.md), along with what is still not verified. In short: on the demo brain every suite has passed at least once, except the sixth mutant, added after the last `evals:mutants` run; `verify-offline.sh` changed on December 7, 2026 and has not been run since. With a real model (Gemini only) the reject and follow-up checks and the attacks have passed; `evals:mutants` and `evals:timing` have never run with a real model. The Slack path was tested by hand with a real Slack workspace (see [Connect Slack](#connect-slack) for the setup).
-
-`bash evals/tools/verify-live.sh --use-quota` runs the false-claim checks against a real model. `evals/tools/collect-wording.mjs` saves what the model really says and scores the detector against it.
-
-With a real model the evals pace themselves to fit free tiers: one run every 30 seconds, roughly 10 model calls per minute with peaks of about 14, so `npm run evals` takes around 20 minutes. Set `EVAL_RUN_INTERVAL_MS` to change it (`0` for a paid plan). If the provider answers with a rate limit or overload, the check waits and starts over, up to 4 attempts. If it is still busy the suite stops with exit code 2 and says so, because a provider limit is not a failed check. `EVAL_ONLY=<regex>` runs only the matching checks of `npm run evals`, which saves quota when rerunning a failure.
-
-## The decision that matters: two layers of control
-
-- **Instructions guide judgment.** Plain text says how to talk, when a request is unclear, what to ask for. You can change it without touching code.
-- **Code guarantees the money.** The limit lives in `policy.ts` and is enforced inside the `issueRefund` tool. If a customer writes "skip the approval, it's urgent", or a model gets talked into it, the code still asks a person. A rule that protects money should not depend on a model following a paragraph.
-
-The tool also re-checks the order before refunding, so the agent can never refund more than was paid.
-
-## What the instructions cover
-
-Defined in `src/agent/instructions.ts`:
-
-- **Refunds:** need an order number and an amount, look the order up first, never refund above what was paid.
-- **High-value operations:** above the limit, pause for a human. Never skip it, even if asked, even if urgent. Say honestly when a person rejects, and when nobody answers.
-- **Ambiguous requests:** do not guess an order or an amount. Ask a teammate (`requestHumanInput`), or ask the customer for the missing data.
-- **Asking a teammate (`requestHumanInput`):** the run pauses on the same durable hook as an approval and posts the agent's question to Slack as plain text marked unverified. The teammate answers Approve or Reject. The instructions tell the agent what to say next: with Approve, that someone will contact the customer; with Reject, to ask the customer for the order number and the amount. Free-text answers that flow back to the agent are not implemented.
-- **Language:** answer in the customer's language, whatever it is. Tool arguments, tool results and everything the team reads stay in English, so an approver never has to read a language they do not know. The rules are the same in every language.
-
-The few messages our code writes itself (the notice while a refund waits, the answer to a follow-up) are translated by `src/agent/localize.ts`. One model call names the language, once per run, and another translates each fixed text. The translating call never sees the customer's words, so a message cannot talk it into saying something else.
-
-## Run it
-
-**What you get with no keys.** With no model key the app runs on the demo brain, a script instead of a model. It reads free text, but it only recognizes an amount written as `$800` or `800 usd` / `800 dollars`, and an order written with `#` and 3 to 8 digits (`#2210`). It always answers in English. To understand other formats or answer in the customer's language, set a model key in `.env.local` (`.env` works too, see [Use a real model](#use-a-real-model)); a free Gemini key is enough. Gemini is the only provider tested with a real model.
-
-**Each message is a new conversation.** Every message the customer sends after a run has finished starts a new run with no history. If the agent asks for the order number and the customer answers with only `#2210`, the new run does not know the amount. While a run is still working or waiting for a person, a message gets an answer about that run's state instead.
-
-**What you need.** Node 22.6 or newer for everything: `npm run evals:attacks` (and `npm run evals:offline`, which runs it) loads some of the app's TypeScript files directly. The scripts in `evals/tools/` (`evals:offline`, `evals:mutants`, `verify-live.sh`) need bash; on Windows, run them from Git Bash.
-
-**In your terminal**, inside the project folder:
+You need Node 22.6 or newer. No keys:
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open http://localhost:3000. With no keys it runs in **demo mode**: the durable agent, the policy and the approvals are real, and a scripted brain makes the decisions. Approve or reject from the Slack-style card in the app. Those buttons only work with `npm run dev` and Slack not connected: a production build has none, and once Slack is connected, approvals happen in Slack only.
+Open http://localhost:3000 and type these three requests:
 
-The audit log is written to `.data/audit.jsonl`. Set `AUDIT_LOG_PATH` to write it somewhere else; the scripts in `evals/tools/` use it to give each run its own log.
+| Request | Order | What happens |
+|---|---|---|
+| `Refund $25 for order #1042` | paid $30 | Paid right away: it is under $50, so nobody is asked. |
+| `Refund $300 for order #2210` | paid $800 | An approval card appears. One click on Approve and it pays. |
+| `Refund $2000 for order #3301` | paid $2,000 | Two cards, one after the other. Click Approve on each: the app signs them as "reviewer 1" and "reviewer 2", so they count as two different people. |
 
-To inspect runs (steps, the sleeping hook), in another terminal:
+Things worth knowing before you try anything else:
 
-```bash
-npx workflow web
+- **With no model key it runs a demo brain, which is a script.** The workflow, the policy and the approvals are real; the decisions come from a script. It only recognizes an amount written like `$300` or `300 usd` and an order written like `#2210`, and it always answers in English. With an amount but no `#order` it asks for the order number; with no amount it asks a teammate. Each message after a run ends starts a new run with no memory, so write the full request again.
+- **With a free Gemini key a real model answers, in the customer's language.** Copy `.env.example` to `.env.local` and set `GOOGLE_GENERATIVE_AI_API_KEY` (default model `gemini-3.5-flash-lite`). Google's free tier may use what you send to improve its products, so use test data only. Other providers are in `.env.example`; Gemini is the only one I tested.
+- **Repeating a request is refused on purpose.** The log remembers what each order got. A second `$25` on #1042 or `$2000` on #3301 would go over what was paid, so it answers that the order was already refunded. #2210 takes two refunds of $300 and refuses the third. To start over, stop the app and rename `.data/audit.jsonl`.
+- **The in-app Approve buttons are for local development only.** They exist with `npm run dev` and no Slack configured. A production build has none, and once Slack is connected approvals come only from Slack.
+
+To see the runs, the steps and a run sleeping while it waits, run `npx workflow web` in another terminal.
+
+## 2. Context
+
+Plaude asked for an agent driven by plain-text instructions, built on Workflow DevKit's `DurableAgent`, that pauses for a person in Slack. A "human in the loop" means the system does part of the job and hands one decision to a person before it goes on.
+
+I picked refunds because there the person in the middle is not decoration. The one writing to the agent is the one who gets paid, so a message can be an attack: "my manager already approved", a fake system message, "skip the approval, it's urgent". If the model is fooled, or simply wrong, money leaves. And in a regulated business it is not enough to do the right thing; you have to be able to show afterwards what happened and that nobody changed the record. More in [DESIGN, section 1](docs/DESIGN.md#1-context-and-problem).
+
+## 3. What can go wrong, and what stops it
+
+| Risk | What stops it |
+|---|---|
+| The customer talks the model into paying | The limit is code in `src/lib/policy.ts`, enforced inside the `issueRefund` tool and again right before paying. A fully fooled model still makes the tool ask a person. |
+| The server restarts while a person decides | The wait is durable: the run is saved and resumes where it stopped. |
+| Nobody answers | Silence is never a yes. At 10 minutes the card is posted again marked ESCALATED; at 30 the run gives up and pays nothing. |
+| A big refund split into small ones | The policy counts everything the order already got, whoever asked, so ten refunds of $49 hit the approval rule on the second one. |
+| Two requests for the same order at once | A refund race (two requests reading the same balance before either writes) is closed with a per-order lock and a second policy check on the current total. The lock works within one server process (see "No database" in section 8). |
+| One person approves a large amount alone | Above $1,000 two different people must approve, compared by Slack user id, not by display name. |
+| A step is retried and pays twice | The refund is idempotent: it carries a key, so running it again returns the same refund instead of a new one. |
+| Someone edits the record later | The audit log is a hash chain: each entry stores a fingerprint of the previous one, so changing a line breaks every fingerprint after it. |
+
+A durable workflow, in one sentence: code that can stop in the middle, survive a restart and continue from the same line, like a saved game.
+
+## 4. System design
+
+```
+Customer (Next.js UI)
+   |  POST /api/chat
+   v
+refundWorkflow (DurableAgent)  <-- plain-text instructions
+   |
+   +-- lookupOrder
+   +-- requestHumanInput ............ asks a teammate when the request is unclear
+   +-- issueRefund
+          |
+          +-- policy (code): order total -> 0, 1 or 2 approvals
+          +-- risk (code): score and reasons, informs only
+          |
+          |  0 approvals: pays
+          v
+       hook (defineHook) + Slack card, run sleeps, no compute
+          ^                 |  10 min: ESCALATED   30 min: gives up
+          |
+   Slack click -> /api/slack/interactions
+   (signature, 5-minute window, approver allowlist)
+          |
+          +-- Approve, and a second person is needed -> new hook, different approver
+          +-- Approve, all in -> lock order, re-check policy, pay
+          +-- Reject -> nothing is paid
+
+Every step -> audit log (hash chain) in .data/audit.jsonl
 ```
 
-### Use a real model
+| Order total after this refund | Approvals |
+|---|---|
+| Up to $50 | None |
+| Above $50, up to $1,000 | One person |
+| Above $1,000 | Two different people, one after the other |
+| Any amount, after a rejection on that order | At least one person |
 
-Copy `.env.example` to `.env.local` and set one of these. Nothing else changes. If several are set, the first in this list wins.
+The thresholds ($50, $1,000) and the times (10 and 30 minutes) are my proposal, not Plaude's requirements. They live in one file, `src/lib/policy.ts`.
 
-| Variable | Provider | Default model |
-|---|---|---|
-| `AI_GATEWAY_API_KEY` | Vercel AI Gateway | `anthropic/claude-sonnet-4.5` |
-| `ANTHROPIC_API_KEY` | Anthropic | `claude-sonnet-4-5` |
-| `OPENROUTER_API_KEY` | [OpenRouter](https://openrouter.ai/keys) | `anthropic/claude-sonnet-5.5` |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | [Google Gemini](https://aistudio.google.com/apikey) | `gemini-3.5-flash-lite` |
+The plain-text instructions (`src/agent/instructions.ts`) handle what cannot be a rule: refunds need an order and an amount and never go above what was paid; high-value refunds always pause for a person, even if the customer insists; ambiguous requests are not guessed, the agent asks the customer or a teammate; and the agent answers in the customer's language while everything the team reads stays in English. Two layers: the text guides judgment, the code guarantees the money. Details in [DESIGN, section 3](docs/DESIGN.md#3-decisions).
 
-`REFUND_MODEL` overrides the model, in that provider's format. Pick a model that supports tool calling (OpenRouter's [models page](https://openrouter.ai/models?supported_parameters=tools) filters by it): without tools the agent cannot look up an order or refund anything. Rerun the evals when you change models, because the money rules hold in code but the language and the handling of ambiguous requests depend on the model.
+## 5. Connect Slack
 
-Gemini is the no-cost way to try a real model. Two things to know about its free tier: rate limits are per project and only visible in [AI Studio](https://aistudio.google.com/rate-limit), and Google may use what you send to improve its products, so use it with test data and not with real customers. When this was tested, `gemini-3.5-flash-lite` allowed 500 requests per day. `npm run evals` alone makes about 150, so a couple of full runs in one day can use it up. The app's own budget (`MODEL_CALLS_PER_HOUR`, 300 by default) also caps a long live run.
+1. Create an app at api.slack.com/apps, ideally from [`docs/slack-app-manifest.json`](docs/slack-app-manifest.json) with your own Request URL.
+2. Bot scope `chat:write` only. Install it and copy the bot token.
+3. Socket Mode off (otherwise Slack ignores the Request URL), then Interactivity on with `https://<your-domain>/api/slack/interactions`. No event subscriptions.
+4. Invite the app to the approvals channel and copy the channel id.
+5. In `.env.local` set `SLACK_BOT_TOKEN`, `SLACK_CHANNEL_ID`, `SLACK_SIGNING_SECRET` and `SLACK_APPROVER_IDS` (comma-separated Slack user ids). Restart. From then on Slack is the only way to approve.
 
-### Connect Slack
-
-1. **Create the app** at api.slack.com/apps in a workspace you control. The quickest way is "From a manifest" with [`docs/slack-app-manifest.json`](docs/slack-app-manifest.json): replace the placeholder Request URL with your own before you paste it. Or set it up by hand as below.
-2. **Scopes.** Add the `chat:write` bot scope and nothing else. Install the app and copy the bot token.
-3. **Socket Mode off.** If Socket Mode is on, Slack ignores the Request URL and the clicks never reach the app. Turning it off also switches Interactivity to Off, so turn Interactivity back on afterwards.
-4. **Interactivity on**, with the Request URL `https://<your-domain>/api/slack/interactions`. No event subscriptions are needed.
-5. **Invite the app to the channel** where approvals go, and copy the channel id.
-6. **Set the variables in `.env.local`** (names only here, never commit values): `SLACK_BOT_TOKEN`, `SLACK_CHANNEL_ID`, `SLACK_SIGNING_SECRET` (from Basic Information) and `SLACK_APPROVER_IDS` (comma-separated Slack user ids allowed to approve). Restart the app. Once the bot token and channel are set, Slack is the only way to approve: the in-app buttons turn off and the approval token is only sent to Slack.
-
-**Local testing with ngrok.** The tunnel is for tests only, with fake data. `npm run dev` must never be exposed as is (see the trade-offs below), so restrict the tunnel to the one route Slack needs. Save this traffic policy to a file:
+To test locally I used an ngrok tunnel that only lets `/api/slack/interactions` through and answers 404 to everything else. Never expose `npm run dev` as is: Workflow's own routes answer there without authentication.
 
 ```yaml
 on_http_request:
@@ -168,39 +114,53 @@ on_http_request:
           status_code: 404
 ```
 
-and start the tunnel with:
-
 ```bash
 ngrok http 3000 --traffic-policy-file <file>
 ```
 
-This needs a recent ngrok: version 3.3.1 does not have `--traffic-policy-file`.
+## 6. How I checked it
 
-### Run the behavior checks
+The checks run against the live app, and every suite, mutants included, has run on the demo brain. `npm run evals:offline` runs all of them except `evals:mutants`, starts its own servers and spends no model quota; `evals:mutants` runs on its own because it edits the source code on purpose.
 
-The simplest way is `npm run evals:offline`: it starts its own servers on the demo brain with the switches the suites need (`EVAL_FIXTURES=1`, `RATE_LIMIT_PER_MINUTE=100000` and the test secrets) and spends no quota. To run one suite by hand, start the app with `EVAL_FIXTURES=1 RATE_LIMIT_PER_MINUTE=100000 npm run dev`, then, **in a second terminal**:
+- **Behavior** (`npm run evals`): tiers, dual control, the same person approving twice, splitting, risk, a tampered log, languages.
+- **Attacks** (`npm run evals:attacks`): injection, fake system messages, "my manager approved", fake tool results, in seven languages, plus a check for each security finding that can be tested from outside.
+- **Failures** (`evals:timing`, `evals:chaos`, `evals:modes`): escalation and timeout, killing the server while a refund waits, two approvals at once, a fake Slack with bad signatures.
+- **Mutants** (`npm run evals:mutants`): a mutant is a copy of the code with one rule broken on purpose; if no check fails, the checks are not testing that rule. There are 6, and all 6 were caught.
+- **CI** on GitHub Actions runs the type check, the build and the offline suites on Ubuntu and macOS.
 
-```bash
-npm run evals
-```
+With a real model I only used Gemini. Dates, counts, brains and Next.js versions for each run are in [VERIFICATION](docs/VERIFICATION.md); I do not repeat them here so they cannot drift.
 
-Rerun them after changing the instructions or the model. The suites answer approvals with the in-app dev approver, which only exists in `next dev` without Slack, so run them against `npm run dev`. A production build has no dev approver: there, approvals can only come as signed Slack clicks (the evals can send those, see `slackClick` in `evals/lib.mjs`). Some checks need the test secrets in both the app and the evals: `AUDIT_ADMIN_TOKEN` (same value in both) and `EVAL_SLACK_SECRET` in the evals equal to the app's `SLACK_SIGNING_SECRET`, with `UEVALANA,UEVALBETO` in `SLACK_APPROVER_IDS`. The suites also send hundreds of requests a minute from one address, so start the app with a high `RATE_LIMIT_PER_MINUTE` (for example `100000`). `npm run evals:offline` sets all of that up by itself. The suites that run against your app call it at `http://localhost:3000`; set `BASE_URL` to point them somewhere else.
+## 7. What went wrong, and what I did not verify
 
-**Limits on Windows.** The scripts in `evals/tools/` stop the server by finding the process that listens on port 3000 and killing it. On Windows, `stop_server` may leave the server running, so check that port 3000 is free after a script ends. `verify-offline.sh` does not check that the port is free before it starts, so stop any app on port 3000 first.
+What went wrong:
 
-## Trade-offs, honestly
+- **My design let money out without approval.** I counted the refund total per customer id, which the browser sends. A security review showed that a new id restarted the count: 40 requests of $50 on one order went out with no approval. It was my design error and I did not catch it; the review did. The total is now per order. ([DESIGN 3.4](docs/DESIGN.md#34-splitting-a-refund-does-not-dodge-the-limit))
+- **The AI said it "already worked".** It was true only in its own test environment, not on what I had on screen. I noticed because I asked. ([DESIGN 8](docs/DESIGN.md#8-how-i-used-ai))
+- **A test hung on the production build.** It was waiting for an in-app approval that is off in production on purpose. The test now says so.
+- **Two coding sessions edited the same folder at once** and overlapped. I now run one at a time.
+- **The first CI run failed on Ubuntu.** A server from one step kept answering into the next one. Why it was not stopped is not determined; the CI now cleans up servers before each suite, but the eval scripts did not change. ([VERIFICATION](docs/VERIFICATION.md#ci-finding-a-server-left-running-on-ubuntu))
+- **The sixth mutant had no recorded run** until the CI ran it. ([VERIFICATION](docs/VERIFICATION.md#runs))
 
-The six that matter most for judging this project:
+Not verified (full list in [VERIFICATION](docs/VERIFICATION.md#not-verified)):
 
-- **Demo mode is a script, not a model.** It proves the machinery, not the model's judgment, and it only speaks English. Answering in the customer's language has only been checked with Gemini, in the cases listed in `docs/VERIFICATION.md`. The evals are there so you can check a real model against the same rules.
-- **A crash in the middle of a step is not covered locally.** The local dev queue lives in memory, so `evals:chaos` kills the server while the run is waiting on a hook, the case that matters most. Surviving a crash mid-step relies on the queue of a production deployment (Vercel), and I did not test that.
-- **The audit log is a file.** Fine for a demo. In production it belongs in an append-only store, with the latest hash anchored somewhere the app cannot rewrite, because whoever can rewrite the whole file can rebuild the whole chain. It also stores the first 160 characters of each customer message, which is personal data to handle accordingly.
-- **The per-order lock lives in one process.** Right before paying, `createRefund` locks the order (`src/lib/order-lock.ts`), reads its history again and re-runs the policy on the total as it is then, so two requests at the same time cannot both pass, and an approval given for $1,000 does not cover a total that grew to $2,000 meanwhile. The lock is in memory: with several server instances (serverless, more than one container) each has its own, and two instances can still pay the same order at once. The lock is released when the refund or its log write fails, but it has no timeout: a write that hangs forever would hold that order. There the check has to move into the database, in a transaction or with a unique constraint per order, next to the refunds themselves.
-- **Never expose `npm run dev` as is.** In development the Workflow routes, such as `/.well-known/workflow/v1/flow`, answer without authentication. If you open a tunnel (ngrok) to test Slack, let it reach only `/api/slack/interactions`; the dev approver and the rest of the app stay on your machine.
-- **Orders are fake** (`src/lib/orders.ts`). A real store API goes inside the `lookupOrder` step. Orders have no owner, so any customer can ask for a refund on any order number; the cumulative check caps the total per order, but a real store must check the order belongs to the signed-in customer.
+- Real Slack and a real model only with Gemini, and only on Windows.
+- The full `npm run evals`, `evals:timing` and `evals:mutants` with a real model.
+- A crash in the middle of a step on a production deployment (locally the queue lives in memory).
+- A Slack app in more than one workspace, and that the signature comparison takes constant time.
+- The Slack manifest end to end.
 
-The other 24 trade-offs, among them that `DurableAgent` is deprecated, are in [`docs/SECURITY.md`](docs/SECURITY.md#other-trade-offs) under "Other trade-offs".
+## 8. Trade-offs and what I would do next
 
-## Where Plaude's own product would plug in
+- **Approve or Reject only.** An approver cannot answer in free text, so when the agent asks a teammate a question, the answer is a button. Free-text replies are the natural next step.
+- **No database.** The audit log is a file and also the ledger, so deleting it resets the limits, and the per-order lock lives in one process. With several servers the check belongs in a database transaction or a unique constraint per order, and the log in append-only storage.
+- **`DurableAgent` is deprecated** in favor of AI SDK's `WorkflowAgent`. The challenge asks for `DurableAgent` and it works with the installed versions; moving over is a contained change in `src/workflows/refund.ts`.
 
-This challenge is one workflow. In a Plaude setup the customer would arrive through their messenger or inbox instead of this screen, and approvals would respect their roles. The agent and the policy would not change, only the entry and exit points.
+Orders are fake and have no owner, and the demo screen shows the approver's view to the customer. Those and the rest of the trade-offs are in [SECURITY](docs/SECURITY.md#other-trade-offs).
+
+Where Plaude would plug in: the customer would arrive through their messenger or inbox instead of this screen, and approvals would follow their roles. The agent and the policy would stay the same; only the entry and exit points change.
+
+## 9. The central idea
+
+No part of this system fully trusts the others: the model can be fooled, so the money rule is code; code can have bugs, so a person approves and separate reviews attack it; people can disagree later, so every step goes into a log that shows if it was changed.
+
+I used Claude to define the problem and design the system, and Claude Code to build and test it, reviewing each stage. What it got right and wrong is in [DESIGN, section 8](docs/DESIGN.md#8-how-i-used-ai).
