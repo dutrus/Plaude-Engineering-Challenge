@@ -24,4 +24,4 @@ What was run, when, with which brain and on which Next.js version. The results a
 - A crash in the middle of a step on a production deployment (see the README's trade-offs).
 - The scripts in `evals/tools/` changed on December 7, 2026 (`verify-offline.sh`, which now empties the Slack variables) have not been run again since.
 - macOS and Linux: there is no CI, and no run on either.
-- The upgrade to `workflow` 5.9.0 was not adopted (see "Known npm audit advisories" in [SECURITY.md](SECURITY.md)). Every run on this page used `workflow` 5.3.0.
+- The upgrade to `workflow` 5.9.0 was not adopted (see "Known npm audit advisories" in [SECURITY.md](SECURITY.md)). Every run on this page was made at a commit whose lockfile pins `workflow` 5.3.0 and `@workflow/ai` 5.0.3; the lockfile does not prove what was installed in `node_modules` at run time.
