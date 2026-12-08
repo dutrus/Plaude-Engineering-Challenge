@@ -9,3 +9,12 @@ next-env.d.ts
 .data
 .env
 .env.production
+
+# Any env file except the example
+.env*
+!.env.example
+
+# Logs
+*.log
+logs/
+logs-*/
