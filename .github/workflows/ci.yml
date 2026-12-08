@@ -39,6 +39,31 @@ jobs:
       SLACK_BOT_TOKEN: ""
       SLACK_CHANNEL_ID: ""
       SLACK_API_URL: ""
+      # Stops every server a suite may have left behind, even after a failed
+      # step. stop_server alone is not enough: it finds the server with lsof
+      # and does nothing, without failing, when lsof finds no PID. Next allows
+      # one next dev per folder, so a leftover server blocks the next suite.
+      CLEANUP_SERVERS: |
+        echo "lsof: $(command -v lsof || echo missing), ss: $(command -v ss || echo missing)"
+        source evals/tools/common.sh
+        # 1. The servers this job started, with their whole process tree.
+        kill_tree() { local c; for c in $(pgrep -P "$1" || true); do kill_tree "$c"; done; kill -9 "$1" 2>/dev/null || true; }
+        if [ -f "$RUNNER_TEMP/server-pids" ]; then
+          for p in $(cat "$RUNNER_TEMP/server-pids"); do kill_tree "$p"; done
+          rm -f "$RUNNER_TEMP/server-pids"
+        fi
+        # 2. common.sh's own stop.
+        stop_server
+        # 3. Fallback by port: lsof (macOS) or ss (Linux), whichever exists.
+        for port in 3000 3150 3160 3161; do
+          pids=$( { lsof -ti "tcp:$port" -sTCP:LISTEN 2>/dev/null; ss -ltnpH "sport = :$port" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2; } | sort -u )
+          for p in $pids; do kill -9 "$p" 2>/dev/null || true; done
+        done
+        sleep 2
+        # 4. Fail loudly if a server still answers.
+        for port in 3000 3150 3160 3161; do
+          if curl -s -o /dev/null "localhost:$port"; then echo "Port $port still answers after cleanup."; exit 1; fi
+        done
     steps:
       # Node 22: the README asks for 22.6+ (evals:attacks loads TypeScript
       # with --experimental-strip-types); Next 16.4.6 needs >=20.9.0 and the
@@ -79,6 +104,10 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run typecheck
 
+      - name: Clean up servers before the demo app
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: eval "$CLEANUP_SERVERS"
+
       # The demo app that evals, evals:attacks and evals:timing talk to, with
       # the same settings verify-offline.sh uses (short timings for timing).
       # The test secrets common.sh makes are saved to GITHUB_ENV so the
@@ -97,6 +126,7 @@ jobs:
             echo "RATE_LIMIT_PER_MINUTE=$RATE_LIMIT_PER_MINUTE"
           } >> "$GITHUB_ENV"
           REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000 start_demo_app "$out"
+          echo $! >> "$RUNNER_TEMP/server-pids"
           wait_for_app | tee "$out/status.txt"
           grep -q '"brain":"demo"' "$out/status.txt"
 
@@ -112,11 +142,9 @@ jobs:
         if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         run: npm run -s evals:timing
 
-      - name: Stop the demo app
-        if: ${{ always() && steps.app.outcome != 'skipped' }}
-        run: |
-          source evals/tools/common.sh
-          stop_server
+      - name: Clean up servers before the quota stop
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: eval "$CLEANUP_SERVERS"
 
       # A fake daily quota error (count-calls.cjs, no call leaves the runner):
       # evals:attacks must stop with exit code 2, say why, and report no FAIL.
@@ -131,7 +159,10 @@ jobs:
             GOOGLE_GENERATIVE_AI_API_KEY="fake-no-call-leaves-this-machine" \
             SLACK_SIGNING_SECRET="$EVAL_SLACK_SECRET" SLACK_APPROVER_IDS="$EVAL_SLACK_APPROVERS" \
             EVAL_FIXTURES=1 AUDIT_LOG_PATH="$dir/audit.jsonl" npx next dev -p "$PORT" > "$dir/dev.log" 2>&1 &
-          wait_for_app
+          echo $! >> "$RUNNER_TEMP/server-pids"
+          wait_for_app | tee "$dir/status.txt"
+          # This server has a (fake) Gemini key. "demo" means a stale server answered.
+          grep -q '"brain":"google"' "$dir/status.txt" || { echo "FAIL: not the fake-quota server"; exit 1; }
           set +e
           npm run -s evals:attacks > "$dir/attacks.txt" 2>&1; code=$?
           set -e
@@ -141,12 +172,20 @@ jobs:
           ! grep -q '^FAIL' "$dir/attacks.txt" || { echo "FAIL: a check was reported as failed"; exit 1; }
 
       # Chaos and modes start and stop their own servers (ports 3150, 3160).
+      - name: Clean up servers before chaos
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: eval "$CLEANUP_SERVERS"
+
       - name: Suite evals:chaos
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           source evals/tools/common.sh
           SLACK_SIGNING_SECRET="$EVAL_SLACK_SECRET" SLACK_APPROVER_IDS="$EVAL_SLACK_APPROVERS" \
             npm run -s evals:chaos
+
+      - name: Clean up servers before modes
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: eval "$CLEANUP_SERVERS"
 
       - name: Suite evals:modes
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
