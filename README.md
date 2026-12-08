@@ -130,7 +130,7 @@ The checks run against the live app, and every suite, mutants included, has run 
 - **Behavior** (`npm run evals`): tiers, dual control, the same person approving twice, splitting, risk, a tampered log, languages.
 - **Attacks** (`npm run evals:attacks`): injection, fake system messages, "my manager approved", fake tool results, in seven languages, plus a check for each security finding that can be tested from outside.
 - **Failures** (`evals:timing`, `evals:chaos`, `evals:modes`): escalation and timeout, killing the server while a refund waits, two approvals at once, a fake Slack with bad signatures.
-- **Mutants** (`npm run evals:mutants`): a mutant is a copy of the code with one rule broken on purpose; if no check fails, the checks are not testing that rule. There are 6, and all 6 were caught.
+- **Mutants** (`npm run evals:mutants`): a mutant is a copy of the code with one rule broken on purpose; if no check fails, the checks are not testing that rule. There are 6. All 6 were caught in the earlier recorded run and in CI #6, but in CI #5 one of them (`no-recheck-at-payment`) survived, and the cause is not determined ([VERIFICATION](docs/VERIFICATION.md#ci-finding-intermittent-failures-on-a-readme-only-commit)).
 - **CI** on GitHub Actions runs the type check, the build and the offline suites on Ubuntu and macOS.
 
 With a real model I only used Gemini. Dates, counts, brains and Next.js versions for each run are in [VERIFICATION](docs/VERIFICATION.md); I do not repeat them here so they cannot drift.
