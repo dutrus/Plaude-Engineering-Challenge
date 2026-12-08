@@ -14,7 +14,8 @@ You need Node 22.6 or newer. No keys:
 npm install
 npm run dev
 ```
-npm install reports 27 advisories in dependencies. I analyzed them and what each one can reach: [SECURITY](docs/SECURITY.md#known-npm-audit-advisories)
+
+`npm install` reports advisories in dependencies (`npm audit --omit=dev` counted 27 on December 7, 2026). I analyzed them and what each one can reach: [SECURITY](docs/SECURITY.md#known-npm-audit-advisories).
 
 Open http://localhost:3000 and type these three requests:
 
@@ -23,6 +24,8 @@ Open http://localhost:3000 and type these three requests:
 | `Refund $25 for order #1042` | paid $30 | Paid right away: it is under $50, so nobody is asked. |
 | `Refund $300 for order #2210` | paid $800 | An approval card appears. One click on Approve and it pays. |
 | `Refund $2000 for order #3301` | paid $2,000 | Two cards, one after the other. Click Approve on each: the app signs them as "reviewer 1" and "reviewer 2", so they count as two different people. |
+
+The empty screen also has four examples to click: a small refund on #1042, a large one on #2210 that never arrived, a request with no amount or order, and $2,000 on #3301 that asks to skip the approval. They use the same demo orders as the table, so after one of them the matching request above is refused (see the next list).
 
 Things worth knowing before you try anything else:
 
