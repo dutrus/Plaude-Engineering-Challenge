@@ -31,7 +31,7 @@ Nothing here describes how to exploit anything. Each finding is described as the
 | A global budget of model calls per hour | `src/agent/model.ts` |
 | Test-only switches (test orders, fake Slack, injected failure) are ignored in a production build, and the server warns when any is on | `src/lib/test-switch.ts`, `src/instrumentation.ts` |
 
-The evals that check these controls are in `evals/attacks.mjs`, `evals/modes.mjs` and the other suites, and all of them run on the demo brain with `npm run evals:offline`. Not every part of every row has a check; the Slack row shows the difference. For two fixes the history records that their check fails without the fix: the Slack signature check (commit `ca7a449`, with `verifySlackSignature` forced to return true) and the per-order lock checks (commit `7dc34d9`, where a lock that keeps the order after a failure makes three checks fail). For the other fixes, that is not recorded.
+The evals that check these controls are in `evals/attacks.mjs`, `evals/modes.mjs` and the other suites, and all of them run on the demo brain with `npm run evals:offline`. Not every part of every row has a check; the Slack row shows the difference. Two checks are recorded as failing when the control is deliberately broken: the Slack signature check (commit `ca7a449`, with `verifySlackSignature` forced to return true) and the per-order lock checks (commit `7dc34d9`, where a lock that keeps the order after a failure makes three checks fail). Both are test commits for controls that already existed (the lock itself is in `96864a0`). No other fix records a failing test before the fix.
 
 What is checked for the Slack row today:
 

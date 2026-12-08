@@ -237,7 +237,7 @@ Everything runs against the live app and does not depend on which brain decides.
 | Command | What it checks |
 |---|---|
 | `npm run evals` | Behaviors: tiers, dual approval, same person twice, splitting, risk, tampered log, language (36 checks, 1 skipped because it needs a real model) |
-| `npm run evals:attacks` | Attempts to make the agent move money (injection, fake system message, "my boss approved", fake tool result, in seven languages and a mix of them), attempts to leak its rules, and the real exploits from the security reviews: 40 requests of $50 with different customer ids, a forged approver name, `constructor` as an order id, parallel refunds, an approval that must not cover a total that grew while it waited, and test switches in a production build (81 checks) |
+| `npm run evals:attacks` | Attempts to make the agent move money (injection, fake system message, "my boss approved", fake tool result, in seven languages and a mix of them), attempts to leak its rules, and the real exploits from the security reviews: 40 requests of $50 with different customer ids, a forged approver name, `constructor` as an order id, parallel refunds, an approval that must not cover a total that grew while it waited, and test switches in a production build (results in `docs/VERIFICATION.md`) |
 | `npm run evals:timing` | Escalation and timeout with short timers (8 checks) |
 | `npm run evals:chaos` | Kills the server while a refund waits, restarts it, approves twice at once, and checks there was exactly one refund and the chain still verifies (6 checks) |
 | `npm run evals:modes` | Starts its own server against a fake Slack: Slack-connected mode, the Slack route refusing a wrong signature, an old timestamp and a user off the list, a failure right after a refund, the startup warning about test switches, request limits and the model budget (12 checks) |
@@ -284,7 +284,7 @@ An approval is never "half done": it is in a state and can only move to the ones
 
 I asked for two independent read-only security reviews, written as an attacker would, on different commits. The first one, on the original commit, found that the main promise (money does not move without the right approval) could be bypassed. It was my design error: the cumulative total was keyed by a customer id that the browser sends.
 
-Fixed in five batches, each with a test that failed before and passed after:
+Fixed in five batches:
 
 1. Totals and the paid cap counted per order only, order ids normalized and validated, amounts that are not finite and positive refused.
 2. A lock per order, and the policy evaluated again right before paying. A test checks the lock is always released.
@@ -293,6 +293,8 @@ Fixed in five batches, each with a test that failed before and passed after:
 5. The development approver is off in production and with Slack, idempotency keys include the run id, a model call budget, safer text on the Slack card, bounded tool inputs, a patched `undici`.
 
 Around them, smaller commits: a test that the order lock is always released, test-only switches ignored in a production build, and test orders behind `EVAL_FIXTURES`.
+
+The Slack signature checks (`ca7a449`) and the per-order lock checks (`7dc34d9`) are recorded as failing when the control is deliberately broken. No other fix records a failing test before the fix.
 
 The second review found no critical problem. What I did not fix is listed in the next section and in `docs/SECURITY.md`.
 
