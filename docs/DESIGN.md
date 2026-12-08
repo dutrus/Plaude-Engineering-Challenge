@@ -318,7 +318,7 @@ The second review found no critical problem. What I did not fix is listed in the
 
 ## 8. How I used AI
 
-I used Claude in chat to define the problem and design the system, and in Claude Code to build and test it, reviewing each stage before moving on. I started from the pieces of an agent that Santiago (@santtiagom_) explains: of his nine pieces I used eight (tools, loop, memory, context, a goal with verification, permissions and limits, observability and evals). The sandbox does not apply. The idea that helped me most is that the important limits live in the system and not in the instructions.
+The idea that shaped the design: a model can be fooled, so the rules that matter live in code, not in the instructions. The money rules, the two-approver check and the per-order cap are enforced outside the model; the instructions do not decide them and cannot change them. I framed the agent as a set of parts (tools, loop, memory, context, a goal with verification, permissions and limits, observability and evals), an approach I took from Santiago's articles on agents (@santtiagom_). I used Claude in chat to define the problem and design the system, and in Claude Code to build and test it, reviewing each stage before moving on.
 
 **Where it helped.** Before writing code it read Workflow DevKit's documentation so it would not rely on memory, and that is where it surfaced that `DurableAgent` is deprecated. It also built the attack and chaos checks, which are the parts I cared about most, and it ran the security reviews that found the problems in section 6 (in separate sessions, not an outside reviewer).
 
