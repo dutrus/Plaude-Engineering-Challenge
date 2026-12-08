@@ -1,0 +1,183 @@
+# CI for Refund Desk. Runs on the demo brain only: no model keys, no Slack
+# tokens and no repository secrets are used anywhere in this file.
+name: CI
+
+# Pushes to main and manual runs. No pull_request_target: nothing here should
+# ever run with write access on code from a fork.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Read-only token. The jobs only need to check out the code.
+permissions:
+  contents: read
+
+# A newer run on the same branch cancels the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Typecheck, build and every offline suite, on Linux and macOS.
+  # The suites mirror evals/tools/verify-offline.sh, one step each, so one
+  # failing suite does not hide the others. The steps use `!cancelled()`
+  # instead of `always()` so a cancelled run actually stops.
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      # Empty keys keep the app on the demo brain and off any real Slack.
+      AI_GATEWAY_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      OPENROUTER_API_KEY: ""
+      GOOGLE_GENERATIVE_AI_API_KEY: ""
+      SLACK_BOT_TOKEN: ""
+      SLACK_CHANNEL_ID: ""
+      SLACK_API_URL: ""
+    steps:
+      # Node 22: the README asks for 22.6+ (evals:attacks loads TypeScript
+      # with --experimental-strip-types); Next 16.4.6 needs >=20.9.0 and the
+      # undici 7.30.2 override used by @workflow/world-local needs >=20.18.1.
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        id: install
+        run: npm ci
+
+      # Versions and date, for docs/VERIFICATION.md.
+      - name: Record environment in the job summary
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          {
+            echo "### Environment (${{ matrix.os }})"
+            echo '```'
+            echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "node: $(node -v)"
+            echo "npm: $(npm -v)"
+            echo "os: ${{ runner.os }} $(uname -srm)"
+            echo "commit: ${{ github.sha }}"
+            npm ls workflow @workflow/ai || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Build first: next-env.d.ts and .next/types are gitignored and only
+      # exist after Next has run once, and tsconfig.json includes them.
+      - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build
+
+      - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run typecheck
+
+      # The demo app that evals, evals:attacks and evals:timing talk to, with
+      # the same settings verify-offline.sh uses (short timings for timing).
+      # The test secrets common.sh makes are saved to GITHUB_ENV so the
+      # following steps sign Slack clicks and read the audit log with them.
+      - name: Start the demo app
+        id: app
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          source evals/tools/common.sh
+          # Server logs and audit files, uploaded if something fails.
+          out="$RUNNER_TEMP/eval-out/demo"; mkdir -p "$out"
+          {
+            echo "EVAL_SLACK_SECRET=$EVAL_SLACK_SECRET"
+            echo "AUDIT_ADMIN_TOKEN=$AUDIT_ADMIN_TOKEN"
+            echo "EVAL_SLACK_APPROVERS=$EVAL_SLACK_APPROVERS"
+            echo "RATE_LIMIT_PER_MINUTE=$RATE_LIMIT_PER_MINUTE"
+          } >> "$GITHUB_ENV"
+          REFUND_ESCALATE_AFTER_MS=3000 REFUND_APPROVAL_TIMEOUT_MS=7000 start_demo_app "$out"
+          wait_for_app | tee "$out/status.txt"
+          grep -q '"brain":"demo"' "$out/status.txt"
+
+      - name: Suite evals
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: npm run -s evals
+
+      - name: Suite evals:attacks
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: npm run -s evals:attacks
+
+      - name: Suite evals:timing
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: npm run -s evals:timing
+
+      - name: Stop the demo app
+        if: ${{ always() && steps.app.outcome != 'skipped' }}
+        run: |
+          source evals/tools/common.sh
+          stop_server
+
+      # A fake daily quota error (count-calls.cjs, no call leaves the runner):
+      # evals:attacks must stop with exit code 2, say why, and report no FAIL.
+      - name: Suite quota stop (fake 429)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          source evals/tools/common.sh
+          trap stop_server EXIT
+          dir="$RUNNER_TEMP/eval-out/fake"; mkdir -p "$dir"
+          FAKE_429=1 COUNT_LOG="$dir/calls.jsonl" \
+            NODE_OPTIONS="--require $PWD/evals/tools/count-calls.cjs" \
+            GOOGLE_GENERATIVE_AI_API_KEY="fake-no-call-leaves-this-machine" \
+            SLACK_SIGNING_SECRET="$EVAL_SLACK_SECRET" SLACK_APPROVER_IDS="$EVAL_SLACK_APPROVERS" \
+            EVAL_FIXTURES=1 AUDIT_LOG_PATH="$dir/audit.jsonl" npx next dev -p "$PORT" > "$dir/dev.log" 2>&1 &
+          wait_for_app
+          set +e
+          npm run -s evals:attacks > "$dir/attacks.txt" 2>&1; code=$?
+          set -e
+          cat "$dir/attacks.txt"
+          [ "$code" = 2 ] || { echo "FAIL: exit $code, wanted 2"; exit 1; }
+          grep -q "quota ran out" "$dir/attacks.txt" || { echo "FAIL: no quota message"; exit 1; }
+          ! grep -q '^FAIL' "$dir/attacks.txt" || { echo "FAIL: a check was reported as failed"; exit 1; }
+
+      # Chaos and modes start and stop their own servers (ports 3150, 3160).
+      - name: Suite evals:chaos
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          source evals/tools/common.sh
+          SLACK_SIGNING_SECRET="$EVAL_SLACK_SECRET" SLACK_APPROVER_IDS="$EVAL_SLACK_APPROVERS" \
+            npm run -s evals:chaos
+
+      - name: Suite evals:modes
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          source evals/tools/common.sh
+          npm run -s evals:modes
+
+      - name: Upload server logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-logs-${{ matrix.os }}
+          path: ${{ runner.temp }}/eval-out
+          if-no-files-found: ignore
+
+  # Mutation test: breaks the money rules in src/ on purpose and checks the
+  # evals notice. It edits only files in this checkout and restores them with
+  # git; the runner is thrown away afterwards. Informational: it does not
+  # fail the workflow.
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      # mutants.sh sets empty model and Slack keys itself (start_demo_app).
+      - name: Mutants
+        run: npm run evals:mutants
