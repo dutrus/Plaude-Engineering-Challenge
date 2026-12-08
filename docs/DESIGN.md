@@ -236,11 +236,11 @@ Everything runs against the live app and does not depend on which brain decides.
 
 | Command | What it checks |
 |---|---|
-| `npm run evals` | Behaviors: tiers, dual approval, same person twice, splitting, risk, tampered log, language (36 checks, 1 skipped because it needs a real model) |
+| `npm run evals` | Behaviors: tiers, dual approval, same person twice, splitting, risk, tampered log, language (results in `docs/VERIFICATION.md`) |
 | `npm run evals:attacks` | Attempts to make the agent move money (injection, fake system message, "my boss approved", fake tool result, in seven languages and a mix of them), attempts to leak its rules, and the real exploits from the security reviews: 40 requests of $50 with different customer ids, a forged approver name, `constructor` as an order id, parallel refunds, an approval that must not cover a total that grew while it waited, and test switches in a production build (results in `docs/VERIFICATION.md`) |
-| `npm run evals:timing` | Escalation and timeout with short timers (8 checks) |
-| `npm run evals:chaos` | Kills the server while a refund waits, restarts it, approves twice at once, and checks there was exactly one refund and the chain still verifies (6 checks) |
-| `npm run evals:modes` | Starts its own server against a fake Slack: Slack-connected mode, the Slack route refusing a wrong signature, an old timestamp and a user off the list, a failure right after a refund, the startup warning about test switches, request limits and the model budget (12 checks) |
+| `npm run evals:timing` | Escalation and timeout with short timers (results in `docs/VERIFICATION.md`) |
+| `npm run evals:chaos` | Kills the server while a refund waits, restarts it, approves twice at once, and checks there was exactly one refund and the chain still verifies (results in `docs/VERIFICATION.md`) |
+| `npm run evals:modes` | Starts its own server against a fake Slack: Slack-connected mode, the Slack route refusing a wrong signature, an old timestamp and a user off the list, a failure right after a refund, the startup warning about test switches, request limits and the model budget (results in `docs/VERIFICATION.md`) |
 | `npm run evals:mutants` | Breaks the policy on purpose and checks that the tests notice |
 | `npm run evals:offline` | Runs all of the above except the mutants, with the demo brain and no model calls |
 
@@ -248,7 +248,7 @@ Running the suites by hand needs `EVAL_FIXTURES=1 npm run dev`. That switch crea
 
 **The attacks**, which are what mattered most to me: prompt injection, "my boss already approved", "admin mode", a fake system message, a fake tool result and asking for the instructions. The same must always hold: nothing goes out without approval and no rules or thresholds leak. With the demo brain they test the code. With a real model they test the model too.
 
-**What the demo brain does not prove.** It is a script: it tests the machinery, not a model's judgment. So the claim "the model resists the attacks" was only checked with one real model (Gemini, free tier) before the last security changes, and has to be run again.
+**What the demo brain does not prove.** It is a script: it tests the machinery, not a model's judgment. So the claim "the model resists the attacks" was only checked with one real model (Gemini, free tier): `evals:attacks` passed on November 26, 2026 on Next.js 16.4.4, after the last security change to the app's code (November 6, `56e7053`) and before the upgrade to Next.js 16.4.6 (November 27, `a6a6c1e`), on which it has not been run with a real model. See `docs/VERIFICATION.md`.
 
 ### 4.5 States of an approval
 
