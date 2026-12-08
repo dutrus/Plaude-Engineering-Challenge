@@ -60,4 +60,4 @@ See [README.md](README.md) for the full picture, [docs/DESIGN.md](docs/DESIGN.md
 
 ## Testing status
 
-The Slack path was tested end to end with a real Slack workspace; see [Testing it](README.md#testing-it) in the README for what was run and what is still not tested. Other known gaps (a crash in the middle of a step is not covered locally, the audit log is a file, the per-order lock and limits live in one process) are listed under "Trade-offs, honestly" in the README and "Other trade-offs" in [docs/SECURITY.md](docs/SECURITY.md). What was run and when is in [docs/VERIFICATION.md](docs/VERIFICATION.md).
+What was run and when is in [docs/VERIFICATION.md](docs/VERIFICATION.md); results are not repeated here.

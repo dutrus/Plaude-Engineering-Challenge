@@ -117,7 +117,7 @@ export async function riskCheck(input: {
 }
 
 /**
- * Issues the refund. Safe to retry: the key (the tool call id) is written to
+ * Issues the refund. Safe to retry: the key ("<run id>:<tool call id>") is written to
  * the audit log together with the refund, so a retried step finds it and
  * returns the same refund instead of paying twice.
  *
