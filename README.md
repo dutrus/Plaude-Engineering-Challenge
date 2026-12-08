@@ -199,7 +199,7 @@ The six that matter most for judging this project:
 - **Never expose `npm run dev` as is.** In development the Workflow routes, such as `/.well-known/workflow/v1/flow`, answer without authentication. If you open a tunnel (ngrok) to test Slack, let it reach only `/api/slack/interactions`; the dev approver and the rest of the app stay on your machine.
 - **Orders are fake** (`src/lib/orders.ts`). A real store API goes inside the `lookupOrder` step. Orders have no owner, so any customer can ask for a refund on any order number; the cumulative check caps the total per order, but a real store must check the order belongs to the signed-in customer.
 
-The other 23 trade-offs, among them that `DurableAgent` is deprecated, are in [`docs/SECURITY.md`](docs/SECURITY.md#other-trade-offs) under "Other trade-offs".
+The other 24 trade-offs, among them that `DurableAgent` is deprecated, are in [`docs/SECURITY.md`](docs/SECURITY.md#other-trade-offs) under "Other trade-offs".
 
 ## Where Plaude's own product would plug in
 

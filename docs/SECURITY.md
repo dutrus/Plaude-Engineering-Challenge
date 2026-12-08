@@ -107,7 +107,7 @@ I tried upgrading `workflow` from 5.3.0 to 5.9.0 (`npm audit fix`, on a branch).
 
 ## Other trade-offs
 
-The README lists the six trade-offs that matter most under "Trade-offs, honestly". These are the rest, moved here from the README without changes.
+The README lists the six trade-offs that matter most under "Trade-offs, honestly". These are the rest, moved here from the README without changes, plus one found in a later review (the last one).
 
 - **`DurableAgent` is deprecated.** Workflow's docs now point to AI SDK's `WorkflowAgent`. The challenge asks for `DurableAgent` and it works with the installed versions, so I used it. Moving over is a contained change in `refund.ts`.
 - **Language checks are heuristics.** The evals look for the right script or common words, which catches an agent that answers in the wrong language but says nothing about the quality of the translation.
@@ -132,6 +132,7 @@ The README lists the six trade-offs that matter most under "Trade-offs, honestly
 - **The customer id comes from the browser.** It only feeds the risk signals and the log, not the money rules. A real deployment takes it from a signed session.
 - **The demo orders run out.** A refunded order stays refunded in the log, so `#1042` can be refunded once per log file. Delete `.data/audit.jsonl` to start the demo over.
 - **Buttons only, no comments.** Approvers choose Approve or Reject. Free text from the approver is a natural next step.
+- **A second approval can escalate at once.** Found in a review by reading `src/workflows/refund.ts`; not run and not fixed. The escalation time is computed once per approval request. If the first approval of a two-person refund arrives after 10 minutes, the card for the second one is posted and then reposted as ESCALATED right away, because its escalation time has already passed. The same happens when one person approves twice after 10 minutes. It does not move money: the 30-minute deadline and the two-approver rule still hold.
 
 ## Reporting
 
