@@ -14,6 +14,7 @@ You need Node 22.6 or newer. No keys:
 npm install
 npm run dev
 ```
+npm install reports 27 advisories in dependencies. I analyzed them and what each one can reach: SECURITY.
 
 Open http://localhost:3000 and type these three requests:
 
