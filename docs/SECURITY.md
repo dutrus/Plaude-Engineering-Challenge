@@ -94,6 +94,17 @@ Commits: `584552a` per-order counting and input validation, `96864a0` per-order 
 | R2-B5 | Low | A vulnerable `undici` inside Workflow's packages | Fixed in `7c19e09` (scoped override to 7.30.2) |
 | R2-Z | Low | `zod` below 4.6.6 nested inside `@workflow/world` | Known limit |
 
+## Known npm audit advisories
+
+As of December 7, 2026, `npm audit --omit=dev` reports 27 advisories with `workflow` 5.3.0: 1 critical, 21 high and 5 moderate. They come from four packages; the rest are packages that depend on them. What follows comes from reading the installed code. It is not a formal proof.
+
+- **`cross-spawn` 7.0.6 (critical).** It arrives through `workflow` > `@workflow/core` > `@vercel/functions` > `@vercel/oidc` > `@vercel/cli-exec` > `execa`, and through `@workflow/nest` > `@swc/cli` > `bin-wrapper` > `execa`. All three advisories are Windows only. The code uses it only to renew the OIDC token by running `vercel project token <id>` with fixed arguments (the id is checked against a regular expression), and only with the Vercel world; the app runs locally on `world-local`. The `@swc/cli` path is for NestJS and the app never loads it. Fixed in 7.1.0 (two advisories) and 7.1.1 (the third).
+- **`ws` 8.22.1 (high).** It arrives through `@workflow/world-vercel` and `@vercel/functions`. Only `world-vercel/dist/ws-transport.js` loads it, so only when the app is deployed on Vercel. The connection goes to Vercel's services, and the attack needs control of the other end. Fixed in 8.23.0.
+- **`zod` 4.5.4, nested (high).** `@workflow/core`, `@workflow/world`, `world-local`, `world-vercel`, `@workflow/cli` and `@workflow/ai` bring it; the project's own `zod` is 4.6.7 and is not affected. It is the only one that runs while the app serves requests: `@workflow/world` uses it to validate events, hooks and runs. Input from a customer or from Slack reaches it as data, but only after the caps (a message cut to 500 characters, `/api/chat` up to 16 KB, Slack up to 64 KB), which rule out the huge collection the advisory needs. Not every schema was traced, so it is not ruled out. The exception is an exposed `npm run dev`: Workflow's routes there have no authentication and none of those caps (R2-M2). Fixed in 4.6.6. Already listed as R2-Z.
+- **`minimatch` (moderate).** 10.2.6 in `@oclif/core` (the CLI, `npx workflow`) and in `@vercel/queue` (used only by `world-vercel`); 9.0.9 in `@swc/cli`. None of it runs while serving requests. Fixed in 11.0.1 and 11.0.8.
+
+I tried upgrading `workflow` from 5.3.0 to 5.9.0 (`npm audit fix`, on a branch). It left 20 advisories, none critical. tsc, the build, evals, attacks, timing and the fake-quota check passed on the demo brain, but `evals:chaos` and `evals:modes` failed with "server did not start"; I could not tell whether the upgrade or the Windows server cleanup caused it. The branch was discarded and the repository stays on `workflow` 5.3.0, the version every recorded run used. I plan to retry it on a branch once there is CI on Ubuntu and macOS.
+
 ## Other trade-offs
 
 The README lists the six trade-offs that matter most under "Trade-offs, honestly". These are the rest, moved here from the README without changes.
