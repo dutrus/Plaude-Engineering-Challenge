@@ -8,6 +8,8 @@ A support agent that handles refund requests and stops to ask a person in Slack 
 
 ## 1. Try it in 60 seconds
 
+Video (about 90 seconds): the $2,000 case with real Slack, approved by two different Slack accounts: https://youtu.be/mekMdgtsB4I
+
 You need Node 22.6 or newer. No keys:
 
 ```bash
