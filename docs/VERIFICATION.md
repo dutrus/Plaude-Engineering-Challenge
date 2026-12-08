@@ -19,7 +19,7 @@ What was run, when, with which brain and on which Next.js version. The results a
 - `evals:mutants` and `evals:timing` with a real model. Both have only run on the demo brain.
 - The full `npm run evals` with a real model on Next.js 16.4.6.
 - Any model other than Gemini.
-- The Slack app manifest (`docs/slack-app-manifest.json`).
+- The Slack app manifest (`docs/slack-app-manifest.json`) was accepted by Slack up to its review screen on December 7, 2026 (one scope, `chat:write`, and no events). No app was created from it, so it has not been tested end to end.
 - That the Slack signature comparison takes constant time, and a Slack app installed in more than one workspace.
 - A crash in the middle of a step on a production deployment (see the README's trade-offs).
 - The scripts in `evals/tools/` changed on December 7, 2026 (`verify-offline.sh`, which now empties the Slack variables) have not been run again since.
